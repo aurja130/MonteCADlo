@@ -1,6 +1,8 @@
 __pycache__/
 *.py[cod]
 .venv/
+.python-version
+PLAN.md
 *.egg-info/
 build/
 dist/
