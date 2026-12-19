@@ -130,3 +130,19 @@ Data model:
 - [x] Document STL as triangle-only: cannot reconstruct a transport model's CSG/materials
 - [x] Packaging: PyInstaller binary builds configured in CI for Linux/macOS/Windows; local Linux binary built and launched
 - [ ] Run and inspect macOS/Windows release artifacts on those operating systems
+
+### Proposed next scope — run settings and material modifiers (not implemented)
+
+1. Validate coupled run settings in the model and at export: positive particles/batches,
+   `0 ≤ inactive < batches`, and ordered source-box bounds. Keep rejected GUI edits undo-safe.
+   Warn when a target cannot represent the selected run settings.
+2. Replace the free-text S(α,β) editor with profile-aware choices. Show the code-specific
+   table mapping and supported temperature range; preserve imported custom names, but
+   identify unavailable names and out-of-range temperatures before export.
+3. Store the selected nuclear-data profile with the JSON project. Reopening the GUI and
+   exporting on the CLI should use it unless `--profile` explicitly overrides it;
+   missing custom profiles should produce a clear error, not silently choose another.
+4. Add focused tests for invalid settings, GUI edits, JSON round trips, profile selection,
+   and per-code export diagnostics.
+
+This scope does not add transport-code-specific run modes or solver controls.
