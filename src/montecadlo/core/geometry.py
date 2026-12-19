@@ -8,15 +8,15 @@ filled with universes or lattices recurse with transformed coordinates.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
 from . import hexgrid
 from .model import Cell, HexLattice, Model
 from .region import evaluate
-from .transform import Transform
 from .surfaces import KINDS
+from .transform import Transform
 
 MAX_DEPTH = 32
 
@@ -30,8 +30,12 @@ class Classification:
     cell: np.ndarray  # index into Geometry.cell_uids, -1 = undefined (no cell)
     material: np.ndarray  # index into Geometry.material_uids, -1 = void or undefined
     overlap: np.ndarray  # bool: more than one cell claims the point at some level
-    universe: np.ndarray  # index into Geometry.universe_uids of the leaf cell's universe, -1 = none
-    local: np.ndarray  # (N, 3) coordinates in that universe
+    # requested universe index -> (point indices, local x, y, z) for every point whose
+    # walk passed through that universe (see ``classify(record=...)``)
+    levels: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = field(
+        default_factory=dict)
+    _record: frozenset[int] = frozenset()
+    _parts: dict[int, list[tuple[np.ndarray, ...]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -146,20 +150,31 @@ class Geometry:
 
     # -- classification -------------------------------------------------------
 
-    def classify(self, points: np.ndarray, check_overlaps: bool = False) -> Classification:
-        """Classify an (N, 3) array of points in the root universe."""
+    def classify(self, points: np.ndarray, check_overlaps: bool = False,
+                 record: frozenset[str] = frozenset()) -> Classification:
+        """Classify an (N, 3) array of points in the root universe.
+
+        ``record``: universe uids whose local coordinates are kept in ``levels``.
+        """
         pts = np.asarray(points, dtype=float)
         n = len(pts)
         out = Classification(np.full(n, -1, np.intp), np.full(n, -1, np.intp), np.zeros(n, bool),
-                             np.full(n, -1, np.intp), np.full((n, 3), np.nan))
+                             _record=frozenset(self._uindex[u] for u in record))
         self._universe(self.model.root, pts[:, 0], pts[:, 1], pts[:, 2], np.arange(n), out,
                        check_overlaps, 0)
+        for u, parts in out._parts.items():
+            idx, x, y, z = (np.concatenate(a) for a in zip(*parts))
+            out.levels[u] = (idx, x, y, z)
+        out._parts.clear()
         return out
 
     def _universe(self, u_uid: str, x: np.ndarray, y: np.ndarray, z: np.ndarray,
                   idx: np.ndarray, out: Classification, check: bool, depth: int) -> None:
         if depth > MAX_DEPTH:
             raise GeometryError("universe nesting too deep")
+        u_index = self._uindex[u_uid]
+        if u_index in out._record:
+            out._parts.setdefault(u_index, []).append((idx, x, y, z))
         cache: dict[str, np.ndarray] = {}
 
         def values(s: str) -> np.ndarray:
@@ -180,19 +195,17 @@ class Geometry:
             assigned |= inside
             if new.any():
                 sel = np.flatnonzero(new)
-                self._fill(cell, u_uid, x[sel], y[sel], z[sel], idx[sel], out, check, depth)
+                self._fill(cell, x[sel], y[sel], z[sel], idx[sel], out, check, depth)
             if overlap is None and assigned.all():
                 break
         if overlap is not None and overlap.any():
             out.overlap[idx[overlap]] = True
 
-    def _fill(self, cell: Cell, u_uid: str, x: np.ndarray, y: np.ndarray, z: np.ndarray,
+    def _fill(self, cell: Cell, x: np.ndarray, y: np.ndarray, z: np.ndarray,
               idx: np.ndarray, out: Classification, check: bool, depth: int) -> None:
         target = cell.fill or ""  # validated: present for non-void fills
         if cell.fill_kind in ("void", "material"):
             out.cell[idx] = self._cell_index[cell.uid]
-            out.universe[idx] = self._uindex[u_uid]
-            out.local[idx, 0], out.local[idx, 1], out.local[idx, 2] = x, y, z
             if cell.fill_kind == "material":
                 out.material[idx] = self._mat_index[target]
             return

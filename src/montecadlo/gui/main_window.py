@@ -6,14 +6,23 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog,
-                               QLabel, QMainWindow, QMessageBox, QToolBar)
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDockWidget,
+    QDoubleSpinBox,
+    QFileDialog,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QToolBar,
+)
 
 from .. import __version__
 from ..core import io
 from ..core.geometry import check_geometry, model_extent
 from ..core.model import Model
-from ..export import DEFAULT_PROFILE, EXPORTERS
+from ..export import EXPORTERS
 from ..templates import TEMPLATES
 from .document import ModelDocument
 from .model_tree import ModelTree
@@ -135,7 +144,7 @@ class MainWindow(QMainWindow):
 
     def _set_plane(self, plane: str) -> None:
         self.view.plane = plane
-        self.depth_label.setText(f" {dict(xy='z', xz='y', yz='x')[plane]} = ")
+        self.depth_label.setText(f" { {'xy': 'z', 'xz': 'y', 'yz': 'x'}[plane]} = ")
         self.view.schedule()
 
     def _set_depth(self, value: float) -> None:
@@ -213,7 +222,7 @@ class MainWindow(QMainWindow):
 
     def export(self, key: str) -> None:
         exporter = EXPORTERS[key]
-        result = exporter.export(self.doc.model, DEFAULT_PROFILE)
+        result = exporter.export(self.doc.model, self.preview.profile)
         issues = "\n".join(str(i) for i in result.issues)
         if not result.ok:
             QMessageBox.critical(self, "Export failed", f"{exporter.label}:\n\n{issues}")

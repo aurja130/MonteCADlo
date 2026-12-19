@@ -72,10 +72,14 @@ Data model:
 - Serpent: `outside` cells may not contain unions; reflective/periodic BCs need a single-surface outer boundary (`rect`/`cuboid`/`sqc`/hex). The exporter synthesizes `mcad_boundary` from the boundary planes; vacuum-only boundaries become disjoint outside cells.
 - Serpent: `burn 1` requires a material volume or mass.
 - Serpent: square lattice (type 1) rows are listed bottom row first; centre coordinates, single pitch.
-- Serpent ZAIDs for metastables: `Z*1000 + A + 100*m` (Am-242m = 95342).
+- Serpent: `trans f <cell> x y z <M> 1` takes our fill matrix M (u = M(p − t)) row by row, not Mᵀ (checked by plotting); ORD = 1.
+- Serpent: card names (`pin`, `plot`, `set`, `mat`, `trans`, …) cannot be used as cell/universe/material names → renamed.
+- Isomer ZAIDs depend on the library, not the code: LANL ENDF71x and Lib81 use `Z*1000 + A + 300 + 100*m` (Am-242m = 95642); VTT `s2v0_endfb71` and JEFF-4.0 ACE use `Z*1000 + (A mod 100) + 300 + 100*(m−1)` (Am-242m = 95342, Co-58m = 27358). PHITS documents `Z*1000 + A + 50`.
+- Data sets: ENDF71x has no O-18 (merged into O-16 by the profiles); Lib81 has no natural carbon (C-12 only); the JEFF-4.0 ACE set has no S(α,β) tables.
 - OpenMC: `RectLattice.universes` rows are top row first; universe and lattice IDs share one namespace.
 - Hex lattices: core uses OpenMC's ring layout. Serpent type 2 (X-type) = orientation `x`, fast index along 0°, slow along 60°; type 3 (Y-type) = orientation `y`, fast along 90°, slow along 30°; positions of the n×n parallelogram outside the rings get the outer universe (or a synthetic empty one).
-- MCNP: element [1,0,0] lies beyond the 1st lattice surface, [-1,0,0] the 2nd, [0,±1,0] the 3rd/4th, [-1,1,0]/[1,-1,0] the 5th/6th (LAT=2). Fill universes are positioned relative to element [0,0,0], so the exporter centres [0,0,0] on the lattice-universe origin and shifts it with `fill=L (tx ty 0)`. Cells need at least one surface: "everywhere" cells use `-S : S` with a huge sphere. Metastable ZAIDs: `Z*1000 + A + 300 + 100*m`.
+- MCNP: element [1,0,0] lies beyond the 1st lattice surface, [-1,0,0] the 2nd, [0,±1,0] the 3rd/4th, [-1,1,0]/[1,-1,0] the 5th/6th (LAT=2). Fill universes are positioned relative to element [0,0,0], so the exporter centres [0,0,0] on the lattice-universe origin and shifts it with `fill=L (tx ty 0)`. Cells need at least one surface: "everywhere" cells use `-S : S` with a huge sphere. Graveyard = complement of the boundary-condition surfaces.
+- PHITS: same cell/surface/lattice syntax as MCNP, but sections, outer void material `-1`, no `imp`, `fill=U(o1 o2 o3 b1 … b9)`, `nlib=` per material, `c` comments not allowed in `[ Material ]`, 200-column lines. No k-eigenvalue mode → exported as fixed source.
 
 ## Verification strategy
 
@@ -101,17 +105,18 @@ Data model:
 
 ### M2 — breadth
 - [x] Hex lattices (OpenMC `x`/`y` orientation ↔ Serpent types 2/3 ↔ MCNP LAT=2), cross-checked by point queries
-- [ ] Cones, tori, general quadric; surface/fill transforms (translation, rotation)
+- [x] Cones, tori, general quadric; surface/fill transforms (translation, rotation)
 - [x] MCNP exporter (`*`/`+` BCs, graveyard, IMP, LAT=1/2, TMP, MT)
-- [ ] PHITS exporter
+- [x] PHITS exporter (fixed source; geometry identical to the MCNP deck; not run — PHITS unavailable)
 - [ ] Run hex MCNP decks through MCNP (or an adapter with LAT=2) once available
-- [ ] Outer universe for rectangular lattices
-- [ ] Primitive generators (box, cylinder, hex prism, pin builder) in GUI
-- [ ] Lattice grid editor; material library (~50 common materials, PNNL-15870) + enrichment helper
-- [ ] Stochastic volume/mass estimation (then Serpent `burn 1` + `vol`)
-- [ ] Surface traces for surfaces of intermediate universes (today: root and leaf universes only)
-- [ ] Data profiles beyond ENDF/B-VII.1 (selectable in the GUI)
-- [ ] Render slices off the GUI thread for large models
+- [ ] Run PHITS decks once PHITS is available
+- [x] Outer universe for rectangular lattices
+- [x] Primitive generators (box, cylinder, hex prism, pin builder) in GUI
+- [x] Lattice grid editor; material library (72 PNNL-15870 materials) + enrichment helper
+- [x] Stochastic volume/mass estimation (then Serpent `burn 1` + `vol`)
+- [x] Surface traces for surfaces of intermediate universes
+- [x] Data profiles: `endfb71`, `endfb71x`, `endfb81`, `jeff40` (selectable in the GUI preview), checked against the local libraries and run in Serpent
+- [x] Render slices off the GUI thread (half resolution while panning/zooming)
 
 ### M3 — 3D and more formats
 - [ ] 3D viewport (manifold3d + pyvistaqt), clipping planes, transparency

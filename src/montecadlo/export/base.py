@@ -12,6 +12,7 @@ from ..core.expr import ExprError, Resolver
 from ..core.geometry import Geometry, GeometryError
 from ..core.model import Entity, HexLattice, Model
 from ..core.region import Halfspace, Intersection, Region, Union, without_complements
+from .profiles import DEFAULT_PROFILE, DataProfile
 
 Severity = Literal["error", "warning"]
 
@@ -36,40 +37,6 @@ class ExportResult:
     @property
     def ok(self) -> bool:
         return not any(i.severity == "error" for i in self.issues)
-
-
-@dataclass(frozen=True)
-class DataProfile:
-    """Code-specific nuclear data naming, chosen at export time."""
-
-    name: str
-    description: str
-    serpent_suffix: str = ".03c"
-    # generic S(a,b) name -> (Serpent library, ZA of the bound nuclide in Serpent "moder")
-    serpent_thermal: dict[str, tuple[str, str]] = field(default_factory=dict)
-    # elements written as natural ZA (Z*1000) instead of being expanded into isotopes
-    serpent_natural: frozenset[str] = frozenset()
-    serpent_acelib: str | None = None  # None: rely on SERPENT_ACELIB
-    openmc_thermal_prefix: str = "c_"
-    mcnp_suffix: str = ".80c"
-    mcnp_thermal: dict[str, str] = field(default_factory=dict)  # generic S(a,b) -> MT table
-    mcnp_natural: frozenset[str] = frozenset()
-
-
-PROFILES: dict[str, DataProfile] = {
-    "endfb71": DataProfile(
-        name="endfb71",
-        description="ENDF/B-VII.1 (Serpent .03c = 300 K, MCNP .80c = 293.6 K); "
-                    "OpenMC uses its cross_sections.xml",
-        serpent_thermal={"H_in_H2O": ("lwj3.00t", "1001"), "H_in_D2O": ("hwj3.00t", "1002"),
-                         "D_in_D2O": ("hwj3.00t", "1002"), "C_in_graphite": ("grj3.00t", "6000")},
-        serpent_natural=frozenset({"C"}),
-        mcnp_thermal={"H_in_H2O": "lwtr.20t", "D_in_D2O": "hwtr.20t",
-                      "C_in_graphite": "grph.20t"},
-        mcnp_natural=frozenset({"C"}),
-    ),
-}
-DEFAULT_PROFILE = PROFILES["endfb71"]
 
 
 class Exporter(Protocol):

@@ -6,10 +6,20 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QMenu, QMessageBox, QTreeWidget, QTreeWidgetItem
 
-from ..core.model import (Cell, Entity, Group, HexLattice, Material, Model, RectLattice, Surface,
-                          Universe)
+from ..core.model import (
+    Cell,
+    Entity,
+    Group,
+    HexLattice,
+    Material,
+    Model,
+    RectLattice,
+    Surface,
+    Universe,
+)
 from ..core.surfaces import KINDS
 from .document import ModelDocument
+from .library_dialog import LibraryDialog
 from .primitives_dialog import PrimitivesDialog
 
 UID = Qt.ItemDataRole.UserRole
@@ -175,6 +185,7 @@ class ModelTree(QTreeWidget):
                 Surface(name=self._fresh_name(m.surfaces.values(), "s"), kind=k)))
         menu.addAction("Add material", lambda: self._add(
             Material(name=self._fresh_name(m.materials.values(), "material"), density=1.0)))
+        menu.addAction("Add material from library…", lambda: LibraryDialog(self.doc, self).exec())
         target_universe = uid if uid in m.universes else (
             m.universe_of(uid).uid if uid in m.cells else m.root)
         menu.addAction(f"Add cell to '{m.universes[target_universe].name}'", lambda: self._add(

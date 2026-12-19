@@ -63,7 +63,7 @@ def test_mcnp_hex_fill_follows_mcnp_element_convention(orientation):
     tokens = lat_card.split()
     s1, s3 = int(tokens[2][1:]), int(tokens[4][1:])
     planes = {int(m[1]): (float(m[2]), float(m[3]), float(m[4]))
-              for m in re.finditer(r"^(\d+) p (\S+) (\S+) 0 (\S+)", cards, re.M)}
+              for m in re.finditer(r"^(\d+) p (\S+) (\S+) 0 (\S+)", cards, re.MULTILINE)}
     d1, d3 = (2 * planes[s][2] * np.array(planes[s][:2]) for s in (s1, s3))
     i0, i1 = map(int, tokens[tokens.index("fill=-3:3")][5:].split(":"))
     fill = list(map(int, tokens[tokens.index("0:0") + 1:]))

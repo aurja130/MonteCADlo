@@ -1,5 +1,6 @@
 import os
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -86,3 +87,47 @@ def test_clicking_the_view_selects_the_cell(window, qtbot):
     fuel = window.doc.model.find("cell", "fuel")
     assert sig.args == [fuel.uid]
     assert window.doc.selected == fuel.uid
+
+
+def test_view_renders_in_the_background_and_follows_edits(window, qtbot):
+    v = window.view
+    qtbot.waitUntil(lambda: v._image is not None and not v._busy, timeout=5000)
+    center = v._image.pixelColor(v.width() // 2, v.height() // 2)
+    uo2 = window.doc.model.find("material", "UO2")
+    assert (center.red(), center.green(), center.blue()) == uo2.display_color
+    window.doc.edit("recolour", lambda m: setattr(m.materials[uo2.uid], "color", (1, 2, 3)))
+    qtbot.waitUntil(lambda: v._image.pixelColor(v.width() // 2, v.height() // 2).red() == 1
+                    and not v._busy, timeout=5000)
+
+
+def test_surface_traces_inside_nested_universes():
+    """A surface of an intermediate universe is traced where that universe is placed."""
+    from montecadlo.core.geometry import Geometry
+    from montecadlo.core.model import (
+        Cell,
+        Component,
+        Material,
+        Model,
+        Surface,
+        Universe,
+    )
+    from montecadlo.core.region import parse_region
+    from montecadlo.gui.slice_view import SURFACE, SliceOptions
+
+    m = Model()
+    mat = m.add(Material(name="m", density=1.0, components=[Component(name="H", fraction=1)]))
+    m.add(Surface(name="cyl", kind="z-cylinder", coeffs={"r": 1.0}))
+    leaf = m.add(Universe(name="leaf"))
+    m.add(Cell(name="leaf fill", fill_kind="material", fill=mat.uid), universe=leaf.uid)
+    mid = m.add(Universe(name="mid"))
+    m.add(Cell(name="inner", region=parse_region("-cyl", m.surface_uid), fill_kind="universe",
+               fill=leaf.uid), universe=mid.uid)
+    m.add(Cell(name="outer", region=parse_region("+cyl", m.surface_uid), fill_kind="material",
+               fill=mat.uid), universe=mid.uid)
+    m.add(Cell(name="holder", fill_kind="universe", fill=mid.uid, translation=(1.5, 0.0, 0.0)))
+    opts = SliceOptions(outlines=False, surfaces=True)
+    rgb, _ = render_slice(m, Geometry(m), "xy", (0.0, 0.0), 0.0, 0.05, 101, 101, opts)
+    traced = np.all(rgb == SURFACE, axis=-1)
+    ys, xs = np.nonzero(traced)
+    radius = np.hypot((xs - 50) * 0.05 - 1.5, (50 - ys) * 0.05)
+    assert len(xs) > 50 and np.all(np.abs(radius - 1.0) < 0.1)

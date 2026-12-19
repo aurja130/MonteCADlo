@@ -7,8 +7,20 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .model import (Cell, Component, Entity, Group, HexLattice, Lattice, Material, Model,
-                    RectLattice, RunSettings, Surface, Universe)
+from .model import (
+    Cell,
+    Component,
+    Entity,
+    Group,
+    HexLattice,
+    Lattice,
+    Material,
+    Model,
+    RectLattice,
+    RunSettings,
+    Surface,
+    Universe,
+)
 from .region import format_region, parse_region
 
 FORMAT = "montecadlo"

@@ -37,7 +37,7 @@ def mcnp_adapter_env(openmc_python) -> dict[str, str]:
     if extra:
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [extra, env.get("PYTHONPATH")]))
     probe = subprocess.run([openmc_python, "-c", "import openmc_mcnp_adapter"], env=env,
-                           capture_output=True)
+                           capture_output=True, check=False)
     if probe.returncode != 0:
         pytest.skip("openmc_mcnp_adapter not importable (set MONTECADLO_MCNP_ADAPTER)")
     return env

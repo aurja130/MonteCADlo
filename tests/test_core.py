@@ -5,8 +5,13 @@ from montecadlo.core import io
 from montecadlo.core.expr import ExprError, Resolver, resolve_parameters
 from montecadlo.core.geometry import Geometry, check_geometry
 from montecadlo.core.model import Cell, Model, Surface
-from montecadlo.core.region import (RegionError, evaluate, format_region, parse_region,
-                                    without_complements)
+from montecadlo.core.region import (
+    RegionError,
+    evaluate,
+    format_region,
+    parse_region,
+    without_complements,
+)
 from montecadlo.export import EXPORTERS
 from montecadlo.templates import TEMPLATES
 

@@ -4,13 +4,23 @@ from __future__ import annotations
 
 from ..core.expr import Resolver
 from ..core.model import Cell, HexLattice, Lattice, Material, Model
-from ..core.nuclides import expand_element, parse_name
+from ..core.nuclides import parse_name
 from ..core.region import Halfspace, Intersection, without_complements
 from ..core.surfaces import as_quadric
 from ..core.transform import rotation_matrix
-from .base import (DEFAULT_PROFILE, DataProfile, ExportResult, Issue, NameTable,
-                   boundary_halfspaces, csg_text, definition_order, hex_layout, num, prepare,
-                   unreachable_issues)
+from .base import (
+    ExportResult,
+    Issue,
+    NameTable,
+    boundary_halfspaces,
+    csg_text,
+    definition_order,
+    hex_layout,
+    num,
+    prepare,
+    unreachable_issues,
+)
+from .profiles import DEFAULT_PROFILE, DataProfile, expand, serpent_library, zaid
 
 _SURF = {"x-plane": "px", "y-plane": "py", "z-plane": "pz", "plane": "plane",
          "x-cylinder": "cylx", "y-cylinder": "cyly", "z-cylinder": "cylz", "sphere": "sph",
@@ -21,18 +31,21 @@ _BC = {"vacuum": 1, "reflective": 2}
 _AXIS = {"x-plane": 0, "y-plane": 1, "z-plane": 2}
 # Names Serpent will not accept as arguments: keywords and every input card name
 # (Serpent manual, "Reserved input card names")
-_RESERVED = {"0", "outside", "void", "fill", "inf"} | set(
-    "branch casematrix cell coef dataifc datamesh dep det disp div dtrans end ene finbin "
-    "finrod ftrans fun hisv ifc include lat mat mesh mflow mix nest particle pbed phb pin "
-    "plot rep ria sample sens set solid src strans surf therm thermstoch tme trans transa "
-    "transb transv umsh utrans voro wwgen wwin".split())
+_RESERVED = {  # card names and keywords Serpent would misread as names
+    "0", "outside", "void", "fill", "inf", "branch", "casematrix", "cell", "coef",
+    "dataifc", "datamesh", "dep", "det", "disp", "div", "dtrans", "end", "ene", "finbin",
+    "finrod", "ftrans", "fun", "hisv", "ifc", "include", "lat", "mat", "mesh", "mflow",
+    "mix", "nest", "particle", "pbed", "phb", "pin", "plot", "rep", "ria", "sample", "sens",
+    "set", "solid", "src", "strans", "surf", "therm", "thermstoch", "tme", "trans",
+    "transa", "transb", "transv", "umsh", "utrans", "voro", "wwgen", "wwin",
+}
 _BOUNDARY_SURF = "mcad_boundary"  # synthetic single-surface outer boundary
 _VOID_UNIVERSE = "mcad_void"  # fills hex-lattice positions beyond the rings without an outer
 
 
-def _zaid(nuclide: str, suffix: str) -> str:
+def _zaid(nuclide: str, profile: DataProfile) -> str:
     n = parse_name(nuclide)
-    return f"{n.z * 1000 + (n.a or 0) + 100 * n.m}{suffix}"
+    return f"{zaid(n.z, n.a, n.m, profile.serpent_isomers)}{profile.serpent_suffix}"
 
 
 class SerpentExporter:
@@ -119,10 +132,12 @@ class SerpentExporter:
         w("")
         w("% --- Materials")
         thermal_used: dict[str, str] = {}
+        tables: dict[str, list[str]] = {}  # material uid -> ACE tables it uses
         for uid, m in model.materials.items():
-            self._material(m, names[uid], r, profile, thermal_used, result, w)
+            tables[uid] = self._material(m, names[uid], r, profile, thermal_used, result, w)
         for alias, lib in thermal_used.items():
             w(f"therm {alias} {lib}")
+        self._check_data(model, profile, tables, issues)
 
         w("")
         w("% --- Run settings")
@@ -136,6 +151,20 @@ class SerpentExporter:
             w(f'set acelib "{profile.serpent_acelib}"')
         result.files[self.filename] = "\n".join(out) + "\n"
         return result
+
+    @staticmethod
+    def _check_data(model: Model, profile: DataProfile, tables: dict[str, list[str]],
+                    issues: list[Issue]) -> None:
+        """Warn about ACE tables missing from the Serpent directory file (if it is found)."""
+        library = serpent_library(profile)
+        if library is None:
+            return
+        path, names = library
+        for uid, used in tables.items():
+            missing = [t for t in used if t not in names]
+            if missing:
+                issues.append(Issue("warning", f"material {model.materials[uid].name!r}: "
+                                    f"{', '.join(missing)} not in {path.name}", uid))
 
     @staticmethod
     def _fill_transform(c: Cell, name: str, r: Resolver) -> str:
@@ -245,7 +274,9 @@ class SerpentExporter:
 
     @staticmethod
     def _material(m: Material, name: str, r: Resolver, profile: DataProfile,
-                  thermal_used: dict[str, str], result: ExportResult, w) -> None:
+                  thermal_used: dict[str, str], result: ExportResult, w) -> list[str]:
+        """Write the material card; return the ACE table names it uses."""
+        used: list[str] = []
         density = r(m.density)
         sign = -1.0 if m.density_units == "g/cm3" else 1.0
         head = [f"mat {name} {num(sign * density)}"]
@@ -256,8 +287,9 @@ class SerpentExporter:
                                            f"library for {t!r} in profile {profile.name!r}", m.uid))
                 continue
             lib, za = entry
-            alias = lib.split(".")[0]
+            alias = lib.split(".")[0].replace("-", "_")
             thermal_used[alias] = lib
+            used.append(lib)
             head.append(f"moder {alias} {za}")
         if m.temperature is not None:
             head.append(f"tmp {num(r(m.temperature))}")
@@ -279,12 +311,17 @@ class SerpentExporter:
             try:
                 parsed = parse_name(c.name)
                 if parsed.is_element and c.name not in profile.serpent_natural:
-                    for nuc, f in expand_element(c.name, frac, m.fraction_type):
-                        w(f"{_zaid(nuc, profile.serpent_suffix)} {num(fsign * f)}  % {nuc} ({c.name})")
+                    pairs = expand(c.name, frac, m.fraction_type, profile.serpent_merge)
                 else:
-                    w(f"{_zaid(c.name, profile.serpent_suffix)} {num(fsign * frac)}  % {c.name}")
+                    pairs = [(c.name, frac)]
+                for nuc, f in pairs:
+                    table = _zaid(nuc, profile)
+                    used.append(table)
+                    note = f"{nuc} ({c.name})" if nuc != c.name else nuc
+                    w(f"{table} {num(fsign * f)}  % {note}")
             except ValueError as exc:
                 result.issues.append(Issue("error", f"material {m.name!r}: {exc}", m.uid))
+        return used
 
     @staticmethod
     def _boundary(model: Model, issues: list[Issue]) -> str | None:

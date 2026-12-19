@@ -15,13 +15,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from geometry_models import MODELS
 
 from montecadlo.core.geometry import Geometry, slice_points
 from montecadlo.core.model import Model
 from montecadlo.export import EXPORTERS
 from montecadlo.templates import TEMPLATES, hex_core
-
-from geometry_models import MODELS
 
 pytestmark = pytest.mark.integration
 THREADS = str(min(8, os.cpu_count() or 1))
@@ -47,7 +46,7 @@ def _write(model: Model, code: str, directory: Path):
 
 
 def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> str:
-    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env)
+    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env, check=False)
     assert proc.returncode == 0, f"{cmd} failed:\n{proc.stdout[-3000:]}\n{proc.stderr[-3000:]}"
     return proc.stdout
 

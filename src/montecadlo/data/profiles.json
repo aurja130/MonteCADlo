@@ -1,0 +1,68 @@
+{
+ "endfb71": {
+  "description": "ENDF/B-VII.1. Serpent: VTT s2v0_endfb71 (.03c = 300 K). MCNP: LANL ENDF71x (.80c = 293.6 K).",
+  "openmc": {
+   "thermal": {"H_in_H2O": "c_H_in_H2O", "D_in_D2O": "c_D_in_D2O", "C_in_graphite": "c_Graphite"}
+  },
+  "serpent": {
+   "suffix": ".03c",
+   "thermal": {"H_in_H2O": ["lwj3.00t", "1001"], "D_in_D2O": ["hwj3.00t", "1002"],
+               "C_in_graphite": ["grj3.00t", "6000"]},
+   "natural": ["C"],
+   "isomers": "mod100"
+  },
+  "mcnp": {
+   "suffix": ".80c",
+   "thermal": {"H_in_H2O": "lwtr.20t", "D_in_D2O": "hwtr.20t", "C_in_graphite": "grph.20t"},
+   "natural": ["C"],
+   "isomers": "mcnp6",
+   "merge": {"O18": "O16"}
+  }
+ },
+ "endfb71x": {
+  "description": "ENDF/B-VII.1, LANL ENDF71x + ENDF71SaB for both Serpent and MCNP (.80c = 293.6 K).",
+  "openmc": {
+   "thermal": {"H_in_H2O": "c_H_in_H2O", "D_in_D2O": "c_D_in_D2O", "C_in_graphite": "c_Graphite"}
+  },
+  "serpent": {
+   "suffix": ".80c",
+   "thermal": {"H_in_H2O": ["lwtr.20t", "1001"], "D_in_D2O": ["hwtr.20t", "1002"],
+               "C_in_graphite": ["grph.20t", "6000"]},
+   "natural": ["C"],
+   "isomers": "mcnp6",
+   "merge": {"O18": "O16"}
+  },
+  "mcnp": {
+   "suffix": ".80c",
+   "thermal": {"H_in_H2O": "lwtr.20t", "D_in_D2O": "hwtr.20t", "C_in_graphite": "grph.20t"},
+   "natural": ["C"],
+   "isomers": "mcnp6",
+   "merge": {"O18": "O16"}
+  }
+ },
+ "endfb81": {
+  "description": "ENDF/B-VIII.1, LANL Lib81 + ENDF81SaB for both Serpent and MCNP (.10c = 293.6 K).",
+  "openmc": {
+   "thermal": {"H_in_H2O": "c_H_in_H2O", "D_in_D2O": "c_D_in_D2O", "C_in_graphite": "c_Graphite"}
+  },
+  "serpent": {
+   "suffix": ".10c",
+   "thermal": {"H_in_H2O": ["h-h2o.70t", "1001"], "D_in_D2O": ["d-d2o.70t", "1002"],
+               "C_in_graphite": ["grph.70t", "6012"]},
+   "isomers": "mcnp6"
+  },
+  "mcnp": {
+   "suffix": ".10c",
+   "thermal": {"H_in_H2O": "h-h2o.70t", "D_in_D2O": "d-d2o.70t", "C_in_graphite": "grph.70t"},
+   "isomers": "mcnp6"
+  }
+ },
+ "jeff40": {
+  "description": "JEFF-4.0 ACE (.40c = 293.6 K), Serpent and MCNP. The ACE set has no S(a,b) tables.",
+  "openmc": {
+   "thermal": {"H_in_H2O": "c_H_in_H2O", "D_in_D2O": "c_D_in_D2O", "C_in_graphite": "c_Graphite"}
+  },
+  "serpent": {"suffix": ".40c", "isomers": "mod100"},
+  "mcnp": {"suffix": ".40c", "isomers": "mod100"}
+ }
+}

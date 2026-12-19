@@ -6,9 +6,18 @@ Running the script writes ``model.xml``; ``openmc`` then runs it.
 from __future__ import annotations
 
 from ..core.model import HexLattice, Model
+from ..core.nuclides import natural_isotopes
 from ..core.region import Complement, Halfspace, Intersection, Region, Union
-from .base import (DEFAULT_PROFILE, DataProfile, ExportResult, Issue, assign_ids,
-                   definition_order, num, prepare, unreachable_issues)
+from .base import (
+    ExportResult,
+    Issue,
+    assign_ids,
+    definition_order,
+    num,
+    prepare,
+    unreachable_issues,
+)
+from .profiles import DEFAULT_PROFILE, DataProfile, openmc_library
 
 _SURFACE_CLASS = {
     "x-plane": "XPlane", "y-plane": "YPlane", "z-plane": "ZPlane", "plane": "Plane",
@@ -79,7 +88,13 @@ class OpenMCExporter:
                 method = "add_element" if c.name.isalpha() else "add_nuclide"
                 w(f"    {v}.{method}({c.name!r}, {num(r(c.fraction))}, {m.fraction_type!r})")
             for t in m.thermal:
-                w(f"    {v}.add_s_alpha_beta({profile.openmc_thermal_prefix + t!r})")
+                table = profile.openmc_thermal.get(t)
+                if table is None:
+                    result.issues.append(Issue("error", f"material {m.name!r}: no OpenMC "
+                                               f"thermal table for {t!r} in profile "
+                                               f"{profile.name!r}", uid))
+                    continue
+                w(f"    {v}.add_s_alpha_beta({table!r})")
             if m.temperature is not None:
                 w(f"    {v}.temperature = {num(r(m.temperature))}")
             if m.depletable:
@@ -170,4 +185,27 @@ class OpenMCExporter:
         result.files[self.filename] = "\n".join(out) + "\n"
         if not model.materials:
             result.issues.append(Issue("warning", "model has no materials"))
+        self._check_data(model, profile, result)
         return result
+
+    @staticmethod
+    def _check_data(model: Model, profile: DataProfile, result: ExportResult) -> None:
+        """Warn about nuclides / thermal tables missing from OPENMC_CROSS_SECTIONS."""
+        library = openmc_library()
+        if library is None:
+            return
+        path, names = library
+        for m in model.materials.values():
+            for c in m.components:
+                if c.name.isalpha():  # element: OpenMC uses whichever isotopes exist
+                    found = any(n in names for n in natural_isotopes(c.name))
+                else:
+                    found = c.name in names
+                if not found:
+                    result.issues.append(Issue("warning", f"material {m.name!r}: {c.name} is "
+                                               f"not in {path.name}", m.uid))
+            for t in m.thermal:
+                table = profile.openmc_thermal.get(t)
+                if table and table not in names:
+                    result.issues.append(Issue("warning", f"material {m.name!r}: {table} is "
+                                               f"not in {path.name}", m.uid))

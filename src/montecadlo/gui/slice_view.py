@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 
 import numpy as np
-from PySide6.QtCore import QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
@@ -43,8 +44,14 @@ def render_slice(model: Model, geo: Geometry, plane: str, center: tuple[float, f
                  opts: SliceOptions) -> tuple[np.ndarray, Classification]:
     """RGB image (height, width, 3) of a plane section; ``scale`` is cm per pixel."""
     pts = slice_points(plane, center, depth, width * scale, height * scale, width, height)
-    cls = geo.classify(pts, check_overlaps=opts.overlaps)
     hidden_cells, hidden_surfaces = model.hidden_closure()
+    sel = opts.selected
+    shown = [s for s in model.surfaces if s not in hidden_surfaces] if opts.surfaces else []
+    if sel in model.surfaces and sel not in shown:
+        shown.append(sel)
+    users = _surface_users(model, shown)
+    cls = geo.classify(pts, check_overlaps=opts.overlaps,
+                       record=frozenset(u for us in users.values() for u in us))
 
     if opts.color_by == "cell":
         lut = np.array([model.cells[u].display_color for u in geo.cell_uids] + [BACKGROUND],
@@ -65,52 +72,68 @@ def render_slice(model: Model, geo: Geometry, plane: str, center: tuple[float, f
     if opts.outlines:
         rgb[_edges(cells)] = OUTLINE
 
-    sel = opts.selected
     if sel in model.cells or sel in model.materials:
         idx = (geo.cell_uids.index(sel) if sel in model.cells else None)
         mask = (cells == idx) if idx is not None else (
             cls.material.reshape(height, width) == geo.material_uids.index(sel))
         rgb[_edges(mask)] = HIGHLIGHT
 
-    shown = [s for s in model.surfaces if s not in hidden_surfaces] if opts.surfaces else []
-    if sel in model.surfaces and sel not in shown:
-        shown.append(sel)
-    if shown:
-        _draw_surfaces(model, geo, cls, pts, shown, sel, rgb)
+    for s in shown:
+        trace = _surface_trace(geo, cls, s, users[s], scale, height, width)
+        rgb[trace] = HIGHLIGHT if s == sel else SURFACE
     return rgb, cls
 
 
-def _draw_surfaces(model: Model, geo: Geometry, cls: Classification, pts: np.ndarray,
-                   shown: list[str], selected: str, rgb: np.ndarray) -> None:
-    """Surface traces: root-universe surfaces in global coordinates, others at every instance.
-
-    Surfaces of intermediate (non-root, non-leaf) universes are not drawn yet.
-    """
-    h, w, _ = rgb.shape
-    users: dict[str, set[int]] = {}
-    for ui, u_uid in enumerate(geo.universe_uids):
-        for c in model.universes[u_uid].cells:
+def _surface_users(model: Model, surfaces: list[str]) -> dict[str, set[str]]:
+    """Universes whose cells use each surface (root for unused surfaces)."""
+    wanted = set(surfaces)
+    users: dict[str, set[str]] = {s: set() for s in surfaces}
+    for u in model.universes.values():
+        for c in u.cells:
             for s in surfaces_in(model.cells[c].region):
-                users.setdefault(s, set()).add(ui)
-    root_i = geo.universe_uids.index(model.root)
-    for s in shown:
-        unis = users.get(s, {root_i})
-        if root_i in unis:
-            f = geo.surface_values(s, pts[:, 0], pts[:, 1], pts[:, 2])
-            valid = np.ones(len(pts), bool)
-        else:
-            valid = np.isin(cls.universe, list(unis))
-            loc = np.where(valid[:, None], cls.local, 0.0)
-            f = geo.surface_values(s, loc[:, 0], loc[:, 1], loc[:, 2])
-        sign = np.where(valid, np.sign(f), 2).reshape(h, w)  # 2: not applicable
-        e = np.zeros((h, w), bool)
-        both = valid.reshape(h, w)
-        e[:, :-1] |= (sign[:, :-1] != sign[:, 1:]) & both[:, :-1] & both[:, 1:]
-        e[:-1, :] |= (sign[:-1, :] != sign[1:, :]) & both[:-1, :] & both[1:, :]
-        rgb[e] = HIGHLIGHT if s == selected else SURFACE
+                if s in wanted:
+                    users[s].add(u.uid)
+    for s in surfaces:
+        users[s] = users[s] or {model.root}
+    return users
+
+
+def _surface_trace(geo: Geometry, cls: Classification, surface: str, universes: set[str],
+                   scale: float, h: int, w: int) -> np.ndarray:
+    """Pixels where the surface's sign changes, evaluated in the local coordinates of every
+    universe instance that uses it. Neighbours from different instances (e.g. adjacent
+    lattice elements) are not compared: their local coordinates jump by more than a pixel."""
+    n = h * w
+    local = np.full((n, 3), np.nan)
+    for u in universes:
+        level = cls.levels.get(geo.universe_uids.index(u))
+        if level is not None:
+            idx, x, y, z = level
+            local[idx] = np.column_stack([x, y, z])
+    valid = ~np.isnan(local[:, 0])
+    f = np.zeros(n)
+    f[valid] = geo.surface_values(surface, *local[valid].T)
+    sign = np.sign(f).reshape(h, w)
+    local = local.reshape(h, w, 3)
+    valid = valid.reshape(h, w)
+    trace = np.zeros((h, w), bool)
+    for a, b in (((slice(None), slice(None, -1)), (slice(None), slice(1, None))),
+                 ((slice(None, -1), slice(None)), (slice(1, None), slice(None)))):
+        same_instance = np.abs(local[a] - local[b]).sum(-1) < 3 * scale
+        change = (sign[a] != sign[b]) & valid[a] & valid[b] & same_instance
+        trace[a] |= change
+    return trace
+
+
+class _Delivery(QObject):
+    """Carries finished renders from the worker thread back to the GUI thread."""
+
+    done = Signal(object)
 
 
 class SliceView(QWidget):
+    """Renders on a worker thread; while panning/zooming it renders at half resolution."""
+
     probed = Signal(str)  # status text for the point under the cursor
     picked = Signal(str)  # uid of the clicked cell ("" for none)
 
@@ -131,6 +154,14 @@ class SliceView(QWidget):
         self._dragged = False
         self._timer = QTimer(self, singleShot=True, interval=0)
         self._timer.timeout.connect(self._render)
+        self._idle = QTimer(self, singleShot=True, interval=200)  # back to full resolution
+        self._idle.timeout.connect(self.schedule)
+        self._fast = False
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="slice")
+        self._busy = False
+        self._pending = False
+        self._delivery = _Delivery(self)
+        self._delivery.done.connect(self._finished)
 
     # -- state -----------------------------------------------------------------
 
@@ -143,7 +174,11 @@ class SliceView(QWidget):
             self.geometry_, self.error = None, str(exc)
         self.schedule()
 
-    def schedule(self) -> None:
+    def schedule(self, fast: bool = False) -> None:
+        """Request a re-render; ``fast`` (during interaction) renders at half resolution."""
+        self._fast = fast
+        if fast:
+            self._idle.start()
         self._timer.start()
 
     def fit(self, half_size: float) -> None:
@@ -164,18 +199,37 @@ class SliceView(QWidget):
     def _render(self) -> None:
         if self.model is None or self.geometry_ is None:
             self._image = None
+            self.update()
+            return
+        if self._busy:  # one render at a time; the latest request runs next
+            self._pending = True
+            return
+        factor = 2 if self._fast else 1
+        w, h = max(1, self.width() // factor), max(1, self.height() // factor)
+        args = (self.model, self.geometry_, self.plane, self.center, self.depth,
+                self.scale * factor, w, h, replace(self.options))
+        self._busy = True
+        future = self._pool.submit(render_slice, *args)
+        future.add_done_callback(lambda f: self._delivery.done.emit((f, w, h)))
+
+    def _finished(self, payload) -> None:
+        future, w, h = payload
+        self._busy = False
+        try:
+            rgb, _ = future.result()
+        except (ValueError, ArithmeticError, KeyError) as exc:  # e.g. bad expressions
+            self.error, self._image = str(exc), None
         else:
-            w, h = self.width(), self.height()
-            try:
-                rgb, _ = render_slice(self.model, self.geometry_, self.plane, self.center,
-                                      self.depth, self.scale, w, h, self.options)
-            except (ValueError, ArithmeticError, KeyError) as exc:  # e.g. bad expressions
-                self.error, self._image = str(exc), None
-            else:
-                self.error = ""
-                self._rgb = np.ascontiguousarray(rgb)  # keep the buffer alive for QImage
-                self._image = QImage(self._rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888)
+            self.error = ""
+            self._rgb = np.ascontiguousarray(rgb)  # keep the buffer alive for QImage
+            image = QImage(self._rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888)
+            if (w, h) != (self.width(), self.height()):
+                image = image.scaled(self.width(), self.height())
+            self._image = image
         self.update()
+        if self._pending:
+            self._pending = False
+            self._timer.start()
 
     def resizeEvent(self, event) -> None:
         self.schedule()
@@ -221,7 +275,7 @@ class SliceView(QWidget):
         a_u, a_v, _ = AXES[self.plane]
         self.center = (self.center[0] + before[a_u] - after[a_u],
                        self.center[1] + before[a_v] - after[a_v])
-        self.schedule()
+        self.schedule(fast=True)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         self._press, self._dragged = event.position(), False
@@ -235,7 +289,7 @@ class SliceView(QWidget):
                 self.center = (self.center[0] - d.x() * self.scale,
                                self.center[1] + d.y() * self.scale)
                 self._press = pos
-                self.schedule()
+                self.schedule(fast=True)
         self.probed.emit(self.describe(self.to_world(pos)))
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:

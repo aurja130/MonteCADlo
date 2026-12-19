@@ -6,14 +6,38 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox, QFormLayout,
-                               QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ..core.expr import Expr, ExprError, validate
 from ..core.geometry import Geometry, GeometryError
-from ..core.model import (DENSITY_UNITS, FILL_KINDS, FRACTION_TYPES, Cell, Component, Entity,
-                          Group, HexLattice, Material, Model, RectLattice, Surface, Universe)
+from ..core.model import (
+    DENSITY_UNITS,
+    FILL_KINDS,
+    FRACTION_TYPES,
+    Cell,
+    Component,
+    Entity,
+    Group,
+    HexLattice,
+    Material,
+    Model,
+    RectLattice,
+    Surface,
+    Universe,
+)
 from ..core.nuclides import parse_name
 from ..core.region import RegionError, format_region, parse_region
 from ..core.surfaces import BOUNDARY_TYPES, KINDS

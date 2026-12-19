@@ -4,8 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from .core.model import (Cell, Component, Group, HexLattice, Material, Model, RectLattice, Surface,
-                         Universe)
+from .core.model import (
+    Cell,
+    Component,
+    Group,
+    HexLattice,
+    Material,
+    Model,
+    RectLattice,
+    Surface,
+    Universe,
+)
 from .core.region import parse_region
 
 

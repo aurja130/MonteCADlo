@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
-from montecadlo.core.model import (Cell, Component, Material, Model, RectLattice, Surface,
-                                   Universe)
+from montecadlo.core.model import (
+    Cell,
+    Component,
+    Material,
+    Model,
+    RectLattice,
+    Surface,
+    Universe,
+)
 from montecadlo.core.region import parse_region
 
 

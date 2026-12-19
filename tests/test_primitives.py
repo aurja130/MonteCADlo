@@ -8,8 +8,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from montecadlo.core import io
 from montecadlo.core.geometry import Geometry, check_geometry
 from montecadlo.core.model import Cell, Material, Model, Universe
-from montecadlo.primitives import (add_box, add_cylinder, add_hex_prism, add_pin,
-                                   add_sphere)
+from montecadlo.primitives import (
+    add_box,
+    add_cylinder,
+    add_hex_prism,
+    add_pin,
+    add_sphere,
+)
 from montecadlo.templates import pin_cell
 
 

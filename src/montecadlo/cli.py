@@ -8,13 +8,13 @@ from pathlib import Path
 
 from .core import io
 from .core.geometry import check_geometry, model_extent
-from .export import EXPORTERS, PROFILES
+from .export import EXPORTERS, all_profiles
 from .templates import TEMPLATES
 
 
 def _export(args: argparse.Namespace) -> int:
     model = io.load(args.file)
-    result = EXPORTERS[args.to].export(model, PROFILES[args.profile])
+    result = EXPORTERS[args.to].export(model, all_profiles()[args.profile])
     for issue in result.issues:
         print(issue, file=sys.stderr)
     if not result.ok:
@@ -87,7 +87,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("export", help="write a transport-code input")
     p.add_argument("file")
     p.add_argument("--to", choices=sorted(EXPORTERS), required=True)
-    p.add_argument("--profile", choices=sorted(PROFILES), default="endfb71")
+    p.add_argument("--profile", choices=sorted(all_profiles()), default="endfb71",
+                   help="nuclear data profile (add your own in profiles.json, see README)")
     p.add_argument("-o", "--output", default=".", help="output directory")
     p.set_defaults(func=_export)
 
