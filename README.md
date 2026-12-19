@@ -86,9 +86,11 @@ download fails, replace `".[3d]"` in the install command with `"."` for the
 The GUI starts with an editable pin-cell example. Use **File → Import** to open an
 OpenMC XML model, Serpent 2 input, MCNP input, PHITS input or GDML geometry. Use
 **File → Save as…** to keep an editable `.mcad.json` project, and **File → Export**
-to write a transport input or an STL mesh. The **3D** tab shows the optional
-viewport. Unsupported input constructs are reported instead of being silently
-changed; STL cannot be imported back as an editable CSG/material model.
+to write a transport input or an STL mesh. The **3D** tab displays bounded CAD
+surfaces tessellated independently of the sampled STL export. If a surface cannot be
+represented faithfully, the viewport reports it instead of drawing a coarse substitute.
+Unsupported input constructs are reported instead of being silently changed; STL
+cannot be imported back as an editable CSG/material model.
 
 Exported transport inputs need the corresponding external transport program and
 its nuclear-data libraries to run. Those programs and libraries are not included

@@ -1,4 +1,4 @@
-"""Interactive PyVista/VTK viewport with background CSG meshing."""
+"""Interactive CAD-quality PyVista/VTK viewport with background OCCT meshing."""
 
 from __future__ import annotations
 
@@ -9,8 +9,9 @@ import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
+from ..core.cad_options import DEFAULT_CAD_VIEW_OPTIONS, CADViewOptions
 from ..core.io import from_dict, to_dict
-from ..core.mesh import Mesh, MeshOptions, generate_meshes
+from ..core.mesh import Mesh
 from ..core.model import Model
 
 
@@ -40,7 +41,7 @@ class Viewport3D(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.plotter)
         self.model: Model | None = None
-        self.options = MeshOptions(visible_only=True)
+        self.options = DEFAULT_CAD_VIEW_OPTIONS
         self.opacity = 1.0
         self._actors: dict[str, Any] = {}
         self._clip: object | None = None
@@ -58,7 +59,7 @@ class Viewport3D(QWidget):
         self.model = model
         self.schedule()
 
-    def set_options(self, options: MeshOptions) -> None:
+    def set_options(self, options: CADViewOptions) -> None:
         self.options = options
         self.schedule()
 
@@ -120,6 +121,7 @@ class Viewport3D(QWidget):
             try:
                 meshes, colors = future.result()
             except Exception as exc:  # noqa: BLE001 - worker failures reach the UI signal
+                self._clear()
                 self.failed.emit(str(exc))
             else:
                 self._display(meshes, colors)
@@ -143,16 +145,20 @@ class Viewport3D(QWidget):
             data = pv.PolyData(mesh.vertices, faces)
             self._actors[uid] = self.plotter.add_mesh(
                 data, name=uid, color=tuple(c / 255 for c in colors[uid]),
-                opacity=self.opacity, reset_camera=False, render=False)
+                opacity=self.opacity, smooth_shading=True, split_sharp_edges=True,
+                feature_angle=40, reset_camera=False, render=False)
         self._apply_clipping()
         if self._actors:
             self.plotter.reset_camera()
         self.plotter.render()
 
 
-def _generate(snapshot: dict, options: MeshOptions
+def _generate(snapshot: dict, options: CADViewOptions
               ) -> tuple[dict[str, Mesh], dict[str, tuple[int, int, int]]]:
+    # Keep the optional CAD kernel out of the 2D GUI and CLI import path.
+    from ..core.cad_mesh import generate_cad_meshes
+
     model = from_dict(snapshot)
-    meshes = generate_meshes(model, options)
+    meshes = generate_cad_meshes(model, options)
     source = model.materials if options.by == "material" else model.cells
     return meshes, {uid: source[uid].display_color for uid in meshes}

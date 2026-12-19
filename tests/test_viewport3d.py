@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import pytest
 
-from montecadlo.core.mesh import MeshOptions
+from montecadlo.core.cad_options import CADViewOptions
+from montecadlo.core.model import Surface
 from montecadlo.gui.viewport3d import Viewport3D
 from montecadlo.templates import godiva
 
 pytest.importorskip("pyvistaqt", reason="install montecadlo[3d] for viewport tests")
+pytest.importorskip("OCP", reason="install montecadlo[3d] for CAD viewport tests")
 
 
 def test_viewport_constructs_and_displays_mesh(qtbot):
     view = Viewport3D()
     qtbot.addWidget(view)
-    view.set_options(MeshOptions(bounds=((-10, -10, -10), (10, 10, 10)), resolution=1.2))
+    view.set_options(CADViewOptions(bounds=((-10, -10, -10), (10, 10, 10))))
     model = godiva()
     with qtbot.waitSignal(view.rendered, timeout=60_000):
         view.set_model(model)
@@ -33,13 +35,28 @@ def test_viewport_constructs_and_displays_mesh(qtbot):
 def test_latest_model_wins(qtbot):
     view = Viewport3D()
     qtbot.addWidget(view)
-    view.set_options(MeshOptions(bounds=((-10, -10, -10), (10, 10, 10)), resolution=1.5))
+    view.set_options(CADViewOptions(bounds=((-10, -10, -10), (10, 10, 10))))
     first = godiva()
     second = godiva()
     second.cells[next(iter(second.cells))].visible = False
     with qtbot.waitSignal(view.rendered, timeout=60_000):
         view.set_model(first)
-        view.set_options(MeshOptions(bounds=((-10, -10, -10), (10, 10, 10)),
-                                     resolution=1.5, visible_only=True))
+        view.set_options(CADViewOptions(bounds=((-10, -10, -10), (10, 10, 10)),
+                                        visible_only=True))
         view.set_model(second)
+    assert view._actors == {}
+
+
+def test_unrepresentable_surface_clears_previous_model(qtbot):
+    view = Viewport3D()
+    qtbot.addWidget(view)
+    with qtbot.waitSignal(view.rendered, timeout=60_000):
+        view.set_model(godiva())
+    model = godiva()
+    uid = next(iter(model.surfaces))
+    model.surfaces[uid] = Surface(name="hyperboloid", uid=uid, kind="quadric",
+                                  coeffs={"a": 1, "b": 1, "c": -1, "k": -1})
+    with qtbot.waitSignal(view.failed, timeout=60_000) as failure:
+        view.set_model(model)
+    assert "hyperboloid" in failure.args[0]
     assert view._actors == {}
