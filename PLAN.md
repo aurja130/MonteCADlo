@@ -1,0 +1,115 @@
+# MonteCADlo — plan
+
+GUI for building Monte Carlo transport models (geometry + materials) and exporting
+them to OpenMC, Serpent 2, MCNP, PHITS, GEANT4 (GDML) and STL.
+
+- License: MIT. Python ≥ 3.11. Linux, macOS, Windows.
+- GUI: PySide6 (LGPL; MIT-compatible when dynamically linked — never PyQt, it is GPL).
+- Core: numpy only. The core package never imports Qt.
+
+## Decisions (settled)
+
+| # | Topic | Decision |
+|---|---|---|
+| 1 | Geometry authoring | CSG core: surfaces + region expressions. Primitives (box, cylinder, hex prism, pin…) are *generators* of surfaces/cells, not a second representation. |
+| 2 | Surface types | Superset in the core; each exporter lowers what it can (rotated cylinder → GQ, macrobody → planes) and reports what it cannot via a capability check. |
+| 3 | Compound entities ("groups") | Organizational only, strict tree (one parent), never affect transport. Exported as names/comments. "Promote group → universe" action later. |
+| 4 | Lattices | v1 scope: rectangular (done first) and hexagonal. |
+| 5 | Export scope | Runnable inputs: geometry, materials, boundary conditions, minimal run settings (eigenvalue: particles/batches/inactive/source). Tallies later. |
+| 6 | Code order | OpenMC → Serpent 2 → MCNP → PHITS → GEANT4 (GDML) → STL. |
+| 7 | Identity | Internal short random `uid`s for references; user `name`s; integer IDs assigned at export, user-pinnable via `id`, stable across exports. |
+| 8 | Project file | JSON, `schema_version` + migrations. Regions stored as expression strings over uids. |
+| 9 | Units | cm everywhere (GDML gets `lunit="cm"`). |
+| 10 | Nuclear data | Export-time *data profile*: library suffixes, generic→code S(α,β) names, natural-element handling. Nuclides named GNDS-style (`U235`, `Am242_m1`). |
+| 11 | Headless core | `montecadlo` package usable from Python and a CLI (`montecadlo export/check/new`); GUI is a layer on top. |
+| 12 | Importers | OpenMC XML early; MCNP later. |
+| — | Visibility | View-only state. Never affects export. |
+| — | Numeric fields | Accept expressions over named model parameters (`pitch = 1.26`, `r = pitch*0.325`), evaluated by a whitelisted AST evaluator. Exports write resolved numbers. |
+| — | Boundary conditions | Per surface (OpenMC style): transmission, vacuum, reflective, white. Exporters translate (Serpent `outside` cell + `set bc`; MCNP `*`/graveyard). |
+
+## Architecture
+
+```
+src/montecadlo/
+  core/
+    expr.py        safe expression evaluator + parameter resolution
+    surfaces.py    surface types: coefficients, vectorized evaluation
+    region.py      CSG region AST, parser (& | ~ ( ), juxtaposition = &), formatter, De Morgan
+    model.py       Model, Material, Cell, Universe, RectLattice, Group, RunSettings
+    geometry.py    vectorized point classification through universes/lattices, probe, overlap check
+    io.py          JSON save/load, schema versioning
+    nuclides.py    element/nuclide data (natural abundances, masses) → data/nuclides.json
+  export/
+    base.py        Exporter interface, Issue, ID assignment, DataProfile
+    openmc.py      Python-API script (build_model() → openmc.Model)
+    serpent.py     Serpent 2 input
+  templates.py     pin cell, Godiva, 3×3 lattice assembly
+  cli.py           montecadlo [gui|export|check|new]
+  gui/
+    document.py    ModelDocument (model + QUndoStack + change signal) and undo commands
+    main_window.py menus, docks, toolbar
+    model_tree.py  tree with visibility checkboxes
+    slice_view.py  2D slice raster: pan/zoom/pick/probe, color by cell/material, outlines, surface overlay
+    properties.py  property editor for the selected entity
+    preview.py     live export preview + capability issues
+tests/
+tools/gen_nuclide_data.py   regenerates data/nuclides.json from the openmc Python package
+```
+
+Data model:
+
+- `Cell.fill` is one of `void`, material, universe, lattice. Cells belong to exactly one universe; `Model.root` is the root universe.
+- `Group.members` hold uids of any entity kind, including other groups.
+
+## Rendering strategy
+
+- **2D slices (now):** classify pixel centers by point-in-cell evaluation (what MCNP/Serpent/OpenMC plotters do). Exact, cost independent of model size.
+- **3D (later):** what CAD does — boundary representation tessellated into triangles and rasterized on the GPU. For CSG: mesh each universe's cells clipped to a world box with manifold3d (`level_set` for non-primitive quadrics), mesh each universe once and instance it, render in VTK via pyvistaqt. Same meshes → STL. GPU ray-cast of the CSG tree is the fallback if instancing does not scale.
+
+## Code quirks found by running the codes
+
+- Serpent: group constant generation is on by default and aborts unless active cycles are a multiple of 20 → always `set gcu -1`.
+- Serpent: `outside` cells may not contain unions; reflective/periodic BCs need a single-surface outer boundary (`rect`/`cuboid`/`sqc`/hex). The exporter synthesizes `mcad_boundary` from the boundary planes; vacuum-only boundaries become disjoint outside cells.
+- Serpent: `burn 1` requires a material volume or mass.
+- Serpent: square lattice (type 1) rows are listed bottom row first; centre coordinates, single pitch.
+- Serpent ZAIDs for metastables: `Z*1000 + A + 100*m` (Am-242m = 95342).
+- OpenMC: `RectLattice.universes` rows are top row first; universe and lattice IDs share one namespace.
+
+## Verification strategy
+
+- Unit tests for expressions, regions, classification, JSON round trip, capability checks.
+- **Cross-checks against real codes** (skipped when codes are absent):
+  - OpenMC: `openmc.lib.find_material` at sample points must match our classifier; k-eff for Godiva ≈ 1.
+  - Serpent: `sss2 -plot` PNG pixel colours (material `rgb`) must match our classifier; k-eff for Godiva ≈ 1.
+  - Pin cell / lattice k∞ OpenMC vs Serpent within library-difference tolerance.
+- Env: `MONTECADLO_OPENMC_PYTHON` = interpreter with `openmc` importable; `openmc` and `sss2` on PATH; usual cross-section env vars.
+
+## Milestones
+
+### M1 — scaffold (done)
+- [x] Packaging: `pyproject.toml`, MIT `LICENSE`, README, `.gitignore`, pyenv `.python-version` (`montecadlo_venv`), git init
+- [x] Core: expr, surfaces (planes, axis cylinders, sphere), region, model, geometry, io, nuclide data
+- [x] Rect lattices (2D)
+- [x] OpenMC exporter + cross-check tests
+- [x] Serpent exporter + cross-check tests
+- [x] Templates: pin cell, Godiva, 3×3 assembly
+- [x] CLI: export, check, new
+- [x] GUI: main window, tree with visibility, slice view (pan/zoom/plane/probe/pick), properties editor with undo, live preview, export, geometry check
+
+### M2 — breadth
+- [ ] Hex lattices (OpenMC `x`/`y` orientation ↔ Serpent types 2/3), cross-checked by point queries
+- [ ] Cones, tori, general quadric; surface/fill transforms (translation, rotation)
+- [ ] MCNP exporter (`*` BCs, graveyard, IMP), PHITS exporter
+- [ ] Primitive generators (box, cylinder, hex prism, pin builder) in GUI
+- [ ] Lattice grid editor; material library (~50 common materials, PNNL-15870) + enrichment helper
+- [ ] Stochastic volume/mass estimation (then Serpent `burn 1` + `vol`)
+- [ ] Surface traces for surfaces of intermediate universes (today: root and leaf universes only)
+- [ ] Data profiles beyond ENDF/B-VII.1 (selectable in the GUI)
+- [ ] Render slices off the GUI thread for large models
+
+### M3 — 3D and more formats
+- [ ] 3D viewport (manifold3d + pyvistaqt), clipping planes, transparency
+- [ ] STL export (per cell / per material)
+- [ ] GEANT4 GDML exporter (bounded solids, mother/daughter hierarchy)
+- [ ] OpenMC XML importer; MCNP importer
+- [ ] Packaging: PyInstaller/Briefcase binaries for 3 OSes

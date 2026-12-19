@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "montecadlo"
+version = "0.1.0.dev0"
+description = "MonteCADlo: a GUI for building Monte Carlo transport models and exporting them to OpenMC, Serpent, MCNP and more"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "MonteCADlo contributors" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Environment :: X11 Applications :: Qt",
+]
+dependencies = ["numpy>=1.24", "PySide6>=6.6"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-qt>=4"]
+
+[project.scripts]
+montecadlo = "montecadlo.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/montecadlo"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: runs external transport codes (OpenMC, Serpent); skipped when unavailable"]
+
+[tool.basedpyright]
+typeCheckingMode = "standard"
+pythonVersion = "3.11"
