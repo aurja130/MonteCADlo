@@ -38,6 +38,32 @@ def _check(args: argparse.Namespace) -> int:
     return 1 if res.overlaps else 0
 
 
+def _volumes(args: argparse.Namespace) -> int:
+    from .core.volumes import estimate_volumes, mass_density
+
+    model = io.load(args.file)
+    if args.box:
+        lower, upper = args.box[:3], args.box[3:]
+    else:
+        h = 1.05 * model_extent(model)
+        lower, upper = (-h, -h, -h), (h, h, h)
+    res = estimate_volumes(model, lower, upper, samples=args.samples)
+    r = model.resolver()
+    print(f"{res.samples} samples in a {res.box_volume:.6g} cm³ box")
+    print(f"{'material':<24} {'volume [cm³]':>14} {'± 1σ':>10} {'mass [g]':>14}")
+    for uid, est in res.materials.items():
+        m = model.materials[uid]
+        print(f"{m.name:<24} {est.volume:>14.6g} {est.std:>10.2g} "
+              f"{est.volume * mass_density(m, r):>14.6g}")
+    if args.store:
+        for uid, est in res.materials.items():
+            if est.volume > 0:
+                model.materials[uid].volume = float(f"{est.volume:.6g}")
+        io.save(model, args.file)
+        print(f"stored material volumes in {args.file}")
+    return 0
+
+
 def _new(args: argparse.Namespace) -> int:
     io.save(TEMPLATES[args.template][1](), args.file)
     print(args.file)
@@ -70,6 +96,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--samples", type=int, default=200_000)
     p.add_argument("--half-width", type=float, help="half width of the sampled cube (cm)")
     p.set_defaults(func=_check)
+
+    p = sub.add_parser("volumes", help="estimate material volumes and masses by sampling")
+    p.add_argument("file")
+    p.add_argument("--samples", type=int, default=1_000_000)
+    p.add_argument("--box", type=float, nargs=6, metavar=("X0", "Y0", "Z0", "X1", "Y1", "Z1"),
+                   help="sampling box (default: a cube around the model extent)")
+    p.add_argument("--store", action="store_true", help="write the volumes into the project")
+    p.set_defaults(func=_volumes)
 
     p = sub.add_parser("new", help="create a project from a template")
     p.add_argument("template", choices=sorted(TEMPLATES))

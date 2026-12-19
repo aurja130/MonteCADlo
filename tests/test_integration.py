@@ -21,12 +21,19 @@ from montecadlo.core.model import Model
 from montecadlo.export import EXPORTERS
 from montecadlo.templates import TEMPLATES, hex_core
 
+from geometry_models import MODELS
+
 pytestmark = pytest.mark.integration
 THREADS = str(min(8, os.cpu_count() or 1))
 
 
 def _model(name: str, particles: int = 4000, batches: int = 30, inactive: int = 10) -> Model:
-    m = hex_core(name[-1]) if name.startswith("hexcore-") else TEMPLATES[name][1]()
+    if name in MODELS:
+        m = MODELS[name][0]()
+    elif name.startswith("hexcore-"):
+        m = hex_core(name[-1])
+    else:
+        m = TEMPLATES[name][1]()
     m.settings.particles, m.settings.batches, m.settings.inactive = particles, batches, inactive
     return m
 
@@ -170,17 +177,20 @@ def _check_find_material(model: Model, ids: dict[str, int], extent: float, build
     assert got == expected, f"{sum(g != e for g, e in zip(got, expected))} of {len(got)} differ"
 
 
-EXTENTS = {"pincell": 0.629, "assembly3x3": 1.889, "hexcore-y": 4.1, "hexcore-x": 4.1}
+EXTENTS = {"pincell": 0.629, "assembly3x3": 1.889, "hexcore-y": 4.1, "hexcore-x": 4.1,
+           **{name: extent for name, (_, extent) in MODELS.items()}}
+GEOMETRY_CASES = [*MODELS]
 
 
-@pytest.mark.parametrize("name", ["pincell", "assembly3x3", "hexcore-y", "hexcore-x"])
+@pytest.mark.parametrize("name", ["pincell", "assembly3x3", "hexcore-y", "hexcore-x",
+                                  *GEOMETRY_CASES])
 def test_openmc_material_map_matches_classifier(openmc_python, tmp_path, name):
     model = _model(name)
     result = _write(model, "openmc", tmp_path)
     _check_find_material(model, result.ids, EXTENTS[name], _FROM_SCRIPT, openmc_python, tmp_path)
 
 
-@pytest.mark.parametrize("name", ["pincell", "assembly3x3"])
+@pytest.mark.parametrize("name", ["pincell", "assembly3x3", *GEOMETRY_CASES])
 def test_mcnp_material_map_matches_classifier(openmc_python, mcnp_adapter_env, tmp_path, name):
     model = _model(name)
     result = _write(model, "mcnp", tmp_path)
@@ -190,7 +200,7 @@ def test_mcnp_material_map_matches_classifier(openmc_python, mcnp_adapter_env, t
                          mcnp_adapter_env)
 
 
-@pytest.mark.parametrize("name", ["assembly3x3", "hexcore-y", "hexcore-x"])
+@pytest.mark.parametrize("name", ["assembly3x3", "hexcore-y", "hexcore-x", *GEOMETRY_CASES])
 def test_serpent_plot_matches_classifier(sss2, tmp_path, qapp, name):
     from PySide6.QtGui import QImage
 

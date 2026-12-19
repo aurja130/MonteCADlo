@@ -9,8 +9,9 @@ from typing import Literal, Protocol
 
 from ..core import hexgrid
 from ..core.expr import ExprError, Resolver
+from ..core.geometry import Geometry, GeometryError
 from ..core.model import Entity, HexLattice, Model
-from ..core.region import Halfspace, Intersection, Region, Union
+from ..core.region import Halfspace, Intersection, Region, Union, without_complements
 
 Severity = Literal["error", "warning"]
 
@@ -128,14 +129,18 @@ def prepare(model: Model, result: ExportResult) -> Resolver | None:
         return None
     try:
         r = model.resolver()
-        for s in model.surfaces.values():
-            for v in s.coeffs.values():
-                r(v)
+        Geometry(model)  # resolves surfaces, lattices and fill transforms
         for m in model.materials.values():
-            r(m.density)
-            for c in m.components:
-                r(c.fraction)
-    except ExprError as exc:
+            for v in (m.density, m.temperature, m.volume, *(c.fraction for c in m.components)):
+                if v is not None:
+                    r(v)
+        for c in model.cells.values():
+            if c.temperature is not None:
+                r(c.temperature)
+        st = model.settings
+        for v in (*st.source_point, *(st.source_box or ())):
+            r(v)
+    except (ExprError, GeometryError, ArithmeticError) as exc:
         result.issues.append(Issue("error", str(exc)))
         return None
     return r
@@ -193,6 +198,44 @@ def csg_text(node: Region, name: dict[str, str], nested: bool = False) -> str:
     raise TypeError(node)
 
 
+def halfspaces(node: Region | None) -> Iterable[Halfspace]:
+    """Half-spaces of a complement-free region."""
+    match node:
+        case Halfspace():
+            yield node
+        case Intersection(nodes=nodes) | Union(nodes=nodes):
+            for c in nodes:
+                yield from halfspaces(c)
+
+
+def boundary_halfspaces(model: Model, code: str, issues: list[Issue]) -> list[Halfspace]:
+    """Inside half-space of each boundary-condition surface, from the side root cells use.
+
+    Codes that need an explicit outside region (Serpent ``outside`` cells, MCNP graveyard)
+    take the union of the opposite half-spaces as the outside.
+    """
+    senses: dict[str, set[bool]] = {}
+    for c_uid in model.universes[model.root].cells:
+        region = model.cells[c_uid].region
+        if region is not None:
+            for hs in halfspaces(without_complements(region)):
+                senses.setdefault(hs.surface, set()).add(hs.positive)
+    inner: list[Halfspace] = []
+    for s in model.surfaces.values():
+        if s.boundary == "transmission":
+            continue
+        used = senses.get(s.uid, set())
+        if not used:
+            issues.append(Issue("warning", f"surface {s.name!r} has a boundary condition but "
+                                f"no root-universe cell uses it; {code} ignores it", s.uid))
+        elif len(used) > 1:
+            issues.append(Issue("error", f"surface {s.name!r}: root cells use both sides of it, "
+                                "so it cannot be the outer boundary", s.uid))
+        else:
+            inner.append(Halfspace(s.uid, next(iter(used))))
+    return inner
+
+
 def hex_layout(lat: HexLattice) -> dict[tuple[int, int], str]:
     """Axial coordinates (see ``core.hexgrid``) -> universe uid for every ring element."""
     layout: dict[tuple[int, int], str] = {}
@@ -203,4 +246,4 @@ def hex_layout(lat: HexLattice) -> dict[tuple[int, int], str]:
 
 def num(v: float) -> str:
     """Shortest decimal for ``v`` rounded to 12 significant digits (hides float noise)."""
-    return repr(float(f"{v:.12g}"))
+    return repr(float(f"{v:.12g}") + 0.0)  # + 0.0 turns -0.0 into 0.0

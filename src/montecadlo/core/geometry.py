@@ -15,6 +15,7 @@ import numpy as np
 from . import hexgrid
 from .model import Cell, HexLattice, Model
 from .region import evaluate
+from .transform import Transform
 from .surfaces import KINDS
 
 MAX_DEPTH = 32
@@ -50,14 +51,15 @@ class _Rect:
     px: float
     py: float
     grid: np.ndarray  # [iy, ix] -> universe index into Geometry.universe_uids
+    outer: int  # universe index beyond the array, -1 = undefined
 
     def locate(self, x: np.ndarray, y: np.ndarray):
-        """(universe index or -1, local x, local y, i, j) per point."""
+        """(universe index or -1, local x, local y, i, j) per point; i = j = -1 outside."""
         ny, nx = self.grid.shape
         ix = np.floor((x - self.llx) / self.px).astype(np.intp)
         iy = np.floor((y - self.lly) / self.py).astype(np.intp)
         ok = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
-        uni = np.full(len(x), -1, np.intp)
+        uni = np.full(len(x), self.outer, np.intp)
         uni[ok] = self.grid[iy[ok], ix[ok]]
         xl = x - (self.llx + (ix + 0.5) * self.px)
         yl = y - (self.lly + (iy + 0.5) * self.py)
@@ -106,6 +108,10 @@ class Geometry:
         self._mat_index = {u: i for i, u in enumerate(self.material_uids)}
         self._surf = {uid: (KINDS[s.kind].evaluate, {k: r(v) for k, v in s.coeffs.items()})
                       for uid, s in model.surfaces.items()}
+        self._transforms = {
+            uid: Transform([r(v) for v in c.translation] if c.translation else None,
+                           [r(v) for v in c.rotation] if c.rotation else None)
+            for uid, c in model.cells.items() if c.translation or c.rotation}
         self.universe_uids = list(model.universes)
         self._uindex = uindex = {u: i for i, u in enumerate(self.universe_uids)}
         self._lattices: dict[str, _Rect | _Hex] = {}
@@ -131,7 +137,8 @@ class Geometry:
                 raise GeometryError(f"lattice {lat.name!r}: pitch must be positive")
             grid = np.array([[uindex[u] for u in row] for row in lat.universes], dtype=np.intp)
             llx, lly = (r(v) for v in lat.lower_left)
-            self._lattices[uid] = _Rect(llx, lly, px, py, grid)
+            outer = uindex[lat.outer] if lat.outer else -1
+            self._lattices[uid] = _Rect(llx, lly, px, py, grid, outer)
 
     def surface_values(self, uid: str, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
         fn, c = self._surf[uid]
@@ -189,6 +196,9 @@ class Geometry:
             if cell.fill_kind == "material":
                 out.material[idx] = self._mat_index[target]
             return
+        transform = self._transforms.get(cell.uid)
+        if transform is not None:
+            x, y, z = transform.to_local(x, y, z)
         match cell.fill_kind:
             case "universe":
                 self._universe(target, x, y, z, idx, out, check, depth + 1)
@@ -228,6 +238,9 @@ class Geometry:
                 steps.append(ProbeStep(u_uid, None, local=local))
                 return steps
             target = cell.fill or ""
+            transform = self._transforms.get(cell.uid)
+            if transform is not None and cell.fill_kind in ("universe", "lattice"):
+                x, y, z = transform.to_local(x, y, z)
             if cell.fill_kind == "universe":
                 steps.append(ProbeStep(u_uid, cell.uid, local=local))
                 u_uid = target

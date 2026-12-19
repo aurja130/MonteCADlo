@@ -13,7 +13,8 @@ from .base import (DEFAULT_PROFILE, DataProfile, ExportResult, Issue, assign_ids
 _SURFACE_CLASS = {
     "x-plane": "XPlane", "y-plane": "YPlane", "z-plane": "ZPlane", "plane": "Plane",
     "x-cylinder": "XCylinder", "y-cylinder": "YCylinder", "z-cylinder": "ZCylinder",
-    "sphere": "Sphere",
+    "sphere": "Sphere", "x-cone": "XCone", "y-cone": "YCone", "z-cone": "ZCone",
+    "quadric": "Quadric", "x-torus": "XTorus", "y-torus": "YTorus", "z-torus": "ZTorus",
 }
 
 
@@ -83,6 +84,8 @@ class OpenMCExporter:
                 w(f"    {v}.temperature = {num(r(m.temperature))}")
             if m.depletable:
                 w(f"    {v}.depletable = True")
+            if m.volume is not None:
+                w(f"    {v}.volume = {num(r(m.volume))}")
         w(f"    materials = openmc.Materials([{', '.join(var[u] for u in model.materials)}])")
         w("")
         w("    # Surfaces")
@@ -119,6 +122,8 @@ class OpenMCExporter:
                 for row in reversed(lat.universes):
                     w(f"        [{', '.join(var[u] for u in row)}],")
                 w("    ]")
+                if lat.outer:
+                    w(f"    {v}.outer = {var[lat.outer]}")
                 continue
             u = model.universes[uid]
             w(f"    # Universe {u.name!r}")
@@ -132,6 +137,10 @@ class OpenMCExporter:
                 w(f"    {var[c_uid]} = openmc.Cell({', '.join(args)})")
                 if c.temperature is not None:
                     w(f"    {var[c_uid]}.temperature = {num(r(c.temperature))}")
+                for attr in ("translation", "rotation"):
+                    value = getattr(c, attr)
+                    if value:
+                        w(f"    {var[c_uid]}.{attr} = ({', '.join(num(r(v)) for v in value)})")
             cells = ", ".join(var[c] for c in u.cells)
             w(f"    {var[uid]} = openmc.Universe(universe_id={fill_ids[uid]}, name={u.name!r}, "
               f"cells=[{cells}])")

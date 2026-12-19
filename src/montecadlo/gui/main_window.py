@@ -20,6 +20,7 @@ from .model_tree import ModelTree
 from .preview import PreviewPanel
 from .properties import PropertiesPanel
 from .slice_view import SliceView
+from .volumes_dialog import VolumesDialog
 
 FILE_FILTER = "MonteCADlo project (*.mcad.json *.json)"
 
@@ -93,6 +94,7 @@ class MainWindow(QMainWindow):
 
         tools = self.menuBar().addMenu("&Tools")
         tools.addAction("&Check geometry (overlaps / gaps)", self.check_geometry)
+        tools.addAction("Estimate &volumes…", lambda: VolumesDialog(self.doc, self).exec())
 
         help_ = self.menuBar().addMenu("&Help")
         help_.addAction("&About", lambda: QMessageBox.about(

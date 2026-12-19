@@ -67,8 +67,9 @@ def test_mcnp_hex_fill_follows_mcnp_element_convention(orientation):
     d1, d3 = (2 * planes[s][2] * np.array(planes[s][:2]) for s in (s1, s3))
     i0, i1 = map(int, tokens[tokens.index("fill=-3:3")][5:].split(":"))
     fill = list(map(int, tokens[tokens.index("0:0") + 1:]))
-    translation = re.search(r"fill=\d+ \((\S+) (\S+) 0\)", cards)
-    origin = np.array([float(translation[1]), float(translation[2])])
+    translation = re.search(r"fill=\d+ \((\S+) (\S+) (\S+)\)", cards)  # absent = no shift
+    origin = np.array([float(translation[1]), float(translation[2])]) if translation \
+        else np.zeros(2)
 
     uid_of = {v: k for k, v in result.ids.items() if k in model.universes}
     geo = Geometry(model)

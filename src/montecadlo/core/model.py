@@ -82,6 +82,7 @@ class Material(Entity):
     temperature: Expr | None = None  # K
     thermal: list[str] = field(default_factory=list)  # generic S(a,b) names, e.g. "H_in_H2O"
     depletable: bool = False
+    volume: Expr | None = None  # cm³, total over all cells it fills (Serpent vol, OpenMC volume)
 
 
 @dataclass(eq=False, kw_only=True)
@@ -90,6 +91,10 @@ class Cell(Entity):
     fill_kind: str = "void"
     fill: str | None = None  # material / universe / lattice uid
     temperature: Expr | None = None
+    # Fill transformation (universe/lattice fills only), see core.transform:
+    # the filled universe is rotated by ``rotation`` (degrees about x, y, z), then translated.
+    translation: tuple[Expr, Expr, Expr] | None = None
+    rotation: tuple[Expr, Expr, Expr] | None = None
 
 
 @dataclass(eq=False, kw_only=True)
@@ -99,11 +104,15 @@ class Universe(Entity):
 
 @dataclass(eq=False, kw_only=True)
 class RectLattice(Entity):
-    """2D rectangular lattice, infinite in z. ``universes[iy][ix]``, row 0 at the bottom."""
+    """2D rectangular lattice, infinite in z. ``universes[iy][ix]``, row 0 at the bottom.
+
+    ``outer`` fills every position beyond the array (None: undefined there).
+    """
 
     lower_left: tuple[Expr, Expr] = (0.0, 0.0)
     pitch: tuple[Expr, Expr] = (1.0, 1.0)
     universes: list[list[str]] = field(default_factory=list)
+    outer: str | None = None
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -113,6 +122,8 @@ class RectLattice(Entity):
     def all_universes(self) -> Iterator[str]:
         for row in self.universes:
             yield from row
+        if self.outer:
+            yield self.outer
 
     def structure_errors(self) -> list[str]:
         nx = self.shape[0]
@@ -380,6 +391,8 @@ class Model:
                 errors.append(f"cell {c.name!r}: unknown fill kind {c.fill_kind!r}")
             elif target is not None and c.fill not in target:
                 errors.append(f"cell {c.name!r}: fill {c.fill_kind} {c.fill} does not exist")
+            if (c.translation or c.rotation) and c.fill_kind not in ("universe", "lattice"):
+                errors.append(f"cell {c.name!r}: only universe/lattice fills can be transformed")
         for lat in self.lattices.values():
             errors += lat.structure_errors()
             for u in lat.all_universes():

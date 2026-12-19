@@ -3,18 +3,29 @@
 from __future__ import annotations
 
 from ..core.expr import Resolver
-from ..core.model import HexLattice, Lattice, Material, Model
+from ..core.model import Cell, HexLattice, Lattice, Material, Model
 from ..core.nuclides import expand_element, parse_name
-from ..core.region import Halfspace, Intersection, Region, Union, without_complements
-from .base import (DEFAULT_PROFILE, DataProfile, ExportResult, Issue, NameTable, csg_text,
-                   definition_order, hex_layout, num, prepare, unreachable_issues)
+from ..core.region import Halfspace, Intersection, without_complements
+from ..core.surfaces import as_quadric
+from ..core.transform import rotation_matrix
+from .base import (DEFAULT_PROFILE, DataProfile, ExportResult, Issue, NameTable,
+                   boundary_halfspaces, csg_text, definition_order, hex_layout, num, prepare,
+                   unreachable_issues)
 
 _SURF = {"x-plane": "px", "y-plane": "py", "z-plane": "pz", "plane": "plane",
-         "x-cylinder": "cylx", "y-cylinder": "cyly", "z-cylinder": "cylz", "sphere": "sph"}
+         "x-cylinder": "cylx", "y-cylinder": "cyly", "z-cylinder": "cylz", "sphere": "sph",
+         "quadric": "quadratic", "x-torus": "torx", "y-torus": "tory", "z-torus": "torz"}
+# Serpent's own cone is one-sided and z-only: double cones are written as quadratics
+_AS_QUADRATIC = {"x-cone", "y-cone", "z-cone"}
 _BC = {"vacuum": 1, "reflective": 2}
 _AXIS = {"x-plane": 0, "y-plane": 1, "z-plane": 2}
-# Serpent reserved words that must not be used as names
-_RESERVED = {"0", "outside", "void", "fill", "inf"}
+# Names Serpent will not accept as arguments: keywords and every input card name
+# (Serpent manual, "Reserved input card names")
+_RESERVED = {"0", "outside", "void", "fill", "inf"} | set(
+    "branch casematrix cell coef dataifc datamesh dep det disp div dtrans end ene finbin "
+    "finrod ftrans fun hisv ifc include lat mat mesh mflow mix nest particle pbed phb pin "
+    "plot rep ria sample sens set solid src strans surf therm thermstoch tme trans transa "
+    "transb transv umsh utrans voro wwgen wwin".split())
 _BOUNDARY_SURF = "mcad_boundary"  # synthetic single-surface outer boundary
 _VOID_UNIVERSE = "mcad_void"  # fills hex-lattice positions beyond the rings without an outer
 
@@ -62,10 +73,13 @@ class SerpentExporter:
         w("")
         w("% --- Surfaces")
         for uid, s in model.surfaces.items():
-            coeffs = " ".join(num(r(v)) for v in s.coeffs.values())
-            w(f"surf {names[uid]} {_SURF[s.kind]} {coeffs}")
+            values = {k: r(v) for k, v in s.coeffs.items()}
+            if s.kind in _AS_QUADRATIC:
+                kind, coeffs = "quadratic", as_quadric(s.kind, values)
+            else:
+                kind, coeffs = _SURF[s.kind], values.values()
+            w(f"surf {names[uid]} {kind} {' '.join(num(v) for v in coeffs)}")
 
-        root_senses: dict[str, set[bool]] = {}  # surface uid -> senses used by root cells
         everywhere = False
         need_void = False
         for kind, uid in order:
@@ -89,12 +103,12 @@ class SerpentExporter:
                 region = None if c.region is None else without_complements(c.region)
                 text = "" if region is None else " " + csg_text(region, names)
                 w(f"cell {names[c_uid]} {names[uid]} {fill}{text}")
+                if c.translation or c.rotation:
+                    w(self._fill_transform(c, names[c_uid], r))
                 if uid == model.root:
                     everywhere |= region is None
-                    for hs in _halfspaces(region):
-                        root_senses.setdefault(hs.surface, set()).add(hs.positive)
             if uid == model.root and not everywhere:
-                for line in self._outside(model, root_senses, names, r, issues):
+                for line in self._outside(model, names, r, issues):
                     w(line)
 
         if need_void:
@@ -124,6 +138,21 @@ class SerpentExporter:
         return result
 
     @staticmethod
+    def _fill_transform(c: Cell, name: str, r: Resolver) -> str:
+        """``trans f`` with the nine matrix coefficients and ORD = 1.
+
+        Serpent takes the matrix that maps cell coordinates to universe coordinates, i.e.
+        our M in ``u = M (p - t)``, row by row. Established against ``sss2 -plot`` output
+        (tests/test_integration.py, "transformed"); Mᵀ or ORD = 2 give wrong geometry.
+        """
+        t = [r(v) for v in c.translation] if c.translation else [0.0, 0.0, 0.0]
+        words = [num(v) for v in t]
+        angles = [r(v) for v in c.rotation] if c.rotation else [0.0, 0.0, 0.0]
+        if any(angles):
+            words += [num(v) for v in rotation_matrix(angles).flatten()] + ["1"]
+        return f"trans f {name} {' '.join(words)}"
+
+    @staticmethod
     def _lattice(lat: Lattice, names: dict[str, str], r: Resolver, issues: list[Issue],
                  w) -> bool:
         """Write a lattice card; True if the synthetic void universe is needed."""
@@ -133,6 +162,10 @@ class SerpentExporter:
             if abs(px - py) > 1e-12 * max(px, py):
                 issues.append(Issue("error", f"lattice {lat.name!r}: Serpent square lattices "
                                     "need equal x and y pitch", lat.uid))
+            if lat.outer:
+                issues.append(Issue("warning", f"lattice {lat.name!r}: Serpent square lattices "
+                                    "have no outer universe; positions beyond the array are "
+                                    "undefined", lat.uid))
             nx, ny = lat.shape
             x0 = r(lat.lower_left[0]) + nx * px / 2
             y0 = r(lat.lower_left[1]) + ny * py / 2
@@ -166,27 +199,15 @@ class SerpentExporter:
         return need_void
 
     @staticmethod
-    def _outside(model: Model, root_senses: dict[str, set[bool]], names: dict[str, str],
-                 r: Resolver, issues: list[Issue]) -> list[str]:
+    def _outside(model: Model, names: dict[str, str], r: Resolver,
+                 issues: list[Issue]) -> list[str]:
         """Surface/cell lines defining the 'outside' beyond the boundary-condition surfaces.
 
         Serpent forbids unions in outside cells, and reflective/periodic conditions need a
         single-surface outer boundary (rect / cuboid). Vacuum-only boundaries are split into
         disjoint outside cells ``out_k & in_1 & ... & in_(k-1)``.
         """
-        inner: list[Halfspace] = []
-        for s in model.surfaces.values():
-            if s.boundary == "transmission":
-                continue
-            senses = root_senses.get(s.uid, set())
-            if not senses:
-                issues.append(Issue("warning", f"surface {s.name!r} has a boundary condition but "
-                                    "no root-universe cell uses it; Serpent ignores it", s.uid))
-            elif len(senses) > 1:
-                issues.append(Issue("error", f"surface {s.name!r}: root cells use both sides of "
-                                    "it, so it cannot be the outer boundary", s.uid))
-            else:
-                inner.append(Halfspace(s.uid, next(iter(senses))))
+        inner = boundary_halfspaces(model, "Serpent", issues)
         if not inner:
             issues.append(Issue("error", "Serpent needs an outer boundary: give the outermost "
                                 "surfaces a vacuum or reflective boundary condition"))
@@ -242,9 +263,15 @@ class SerpentExporter:
             head.append(f"tmp {num(r(m.temperature))}")
         red, green, blue = m.display_color
         head.append(f"rgb {red} {green} {blue}")
+        if m.volume is not None:
+            head.append(f"vol {num(r(m.volume))}")
         if m.depletable:
-            # "burn 1" needs the material volume, which MonteCADlo does not compute yet
-            w(f"% {m.name}: depletable; add 'burn 1' and 'vol V' for burnup calculations")
+            if m.volume is not None:
+                head.append("burn 1")
+            else:
+                result.issues.append(Issue("warning", f"material {m.name!r} is depletable but "
+                                           "has no volume; 'burn 1' omitted (Tools > Estimate "
+                                           "volumes can set it)", m.uid))
         w(" ".join(head))
         fsign = 1.0 if m.fraction_type == "ao" else -1.0
         for c in m.components:
@@ -282,12 +309,3 @@ class SerpentExporter:
             issues.append(Issue("error", "Serpent needs one boundary condition per axis"))
             return None
         return " ".join(str(next(iter(a), 1)) for a in per_axis)
-
-
-def _halfspaces(node: Region | None):
-    match node:
-        case Halfspace():
-            yield node
-        case Intersection(nodes=nodes) | Union(nodes=nodes):
-            for c in nodes:
-                yield from _halfspaces(c)

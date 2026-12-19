@@ -10,6 +10,7 @@ from ..core.model import (Cell, Entity, Group, HexLattice, Material, Model, Rect
                           Universe)
 from ..core.surfaces import KINDS
 from .document import ModelDocument
+from .primitives_dialog import PrimitivesDialog
 
 UID = Qt.ItemDataRole.UserRole
 PARAMETERS, SETTINGS = "@parameters", "@settings"
@@ -178,6 +179,8 @@ class ModelTree(QTreeWidget):
             m.universe_of(uid).uid if uid in m.cells else m.root)
         menu.addAction(f"Add cell to '{m.universes[target_universe].name}'", lambda: self._add(
             Cell(name=self._fresh_name(m.cells.values(), "cell")), universe=target_universe))
+        menu.addAction("Add primitive…",
+                       lambda: PrimitivesDialog(self.doc, target_universe, self).exec())
         menu.addAction("Add universe", lambda: self._add(
             Universe(name=self._fresh_name(m.universes.values(), "universe"))))
         menu.addAction("Add rectangular lattice", lambda: self._add(RectLattice(

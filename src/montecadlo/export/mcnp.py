@@ -9,11 +9,14 @@ import numpy as np
 
 from ..core import hexgrid
 from ..core.expr import Resolver
-from ..core.model import Cell, HexLattice, Lattice, Material, Model
+from ..core.model import Cell, HexLattice, Lattice, Material, Model, RectLattice
 from ..core.nuclides import expand_element, parse_name
-from ..core.region import Complement, Union, without_complements
-from .base import (DEFAULT_PROFILE, DataProfile, ExportResult, Issue, assign_ids, csg_text,
-                   definition_order, hex_layout, num, prepare, unreachable_issues)
+from ..core.region import Complement, Halfspace, Union, without_complements
+from ..core.surfaces import QUADRIC_PARAMS
+from ..core.transform import rotation_matrix
+from .base import (DEFAULT_PROFILE, DataProfile, ExportResult, Issue, assign_ids,
+                   boundary_halfspaces, csg_text, definition_order, hex_layout, num, prepare,
+                   unreachable_issues)
 
 BOLTZMANN_MEV_PER_K = 8.617333262e-11
 LINE = 80
@@ -55,6 +58,16 @@ def _surface(kind: str, c: dict[str, float]) -> list[str]:
             if c["x0"] == c["y0"] == c["z0"] == 0:
                 return ["so", num(c["r"])]
             return ["s", num(c["x0"]), num(c["y0"]), num(c["z0"]), num(c["r"])]
+        case "x-cone" | "y-cone" | "z-cone":
+            axis = kind[0]
+            others = [k for k in ("x0", "y0", "z0") if k[0] != axis]
+            if all(c[k] == 0 for k in others):
+                return [f"k{axis}", num(c[f"{axis}0"]), num(c["r2"])]
+            return [f"k/{axis}", num(c["x0"]), num(c["y0"]), num(c["z0"]), num(c["r2"])]
+        case "quadric":
+            return ["gq", *(num(c[k]) for k in QUADRIC_PARAMS)]
+        case "x-torus" | "y-torus" | "z-torus":
+            return [f"t{kind[0]}", *(num(c[k]) for k in ("x0", "y0", "z0", "a", "b", "c"))]
     raise ValueError(kind)
 
 
@@ -118,6 +131,9 @@ class MCNPExporter:
         for kind, uid in order:
             if kind == "lattice":
                 lat = model.lattices[uid]
+                if isinstance(lat, RectLattice) and lat.outer:
+                    issues.append(Issue("warning", f"lattice {lat.name!r}: MCNP fills only the "
+                                        "array; positions beyond it are undefined", uid))
                 cell_cards.append([f"c Lattice {lat.name!r} (u={uni_ids[uid]})"])
                 cell_cards.append(self._lattice(lat, next_cell, uni_ids, r, new_surface))
                 next_cell += 1
@@ -146,8 +162,14 @@ class MCNPExporter:
                 tokens += ["imp:n=1", f"$ {c.name}"]
                 cell_cards.append(_card(tokens))
         if not root_everywhere:
-            outside = without_complements(Complement(Union(tuple(root_regions))))
-            cell_cards.append(["c Graveyard: everything outside the root cells"])
+            inner = boundary_halfspaces(model, "MCNP", issues)
+            if inner:  # the usual case: beyond the boundary-condition surfaces
+                outside = Union(tuple(Halfspace(h.surface, not h.positive) for h in inner))
+                comment = "c Graveyard: beyond the boundary surfaces"
+            else:
+                outside = without_complements(Complement(Union(tuple(root_regions))))
+                comment = "c Graveyard: everything outside the root cells"
+            cell_cards.append([comment])
             cell_cards.append(_card([str(next_cell), "0", csg_text(outside, names), "imp:n=0"]))
 
         data: list[str] = ["mode n"]
@@ -187,18 +209,32 @@ class MCNPExporter:
 
     @staticmethod
     def _fill(c: Cell, model: Model, uni_ids: dict[str, int], r: Resolver) -> list[str]:
-        if c.fill_kind == "universe" and c.fill:
-            return [f"fill={uni_ids[c.fill]}"]
-        if c.fill_kind == "lattice" and c.fill:
+        """``fill=U`` plus a transformation in parentheses when needed.
+
+        Our fill mapping is ``u = M (p - t)``; MCNP's is ``p = O + B u`` with the nine
+        cosines listed column by column of B (xx' yx' zx' xy' ...). Hence B = Mᵀ, the cosines
+        are M row by row, and O = t. Lattice universes are additionally offset so that
+        element [0,0,0] sits at their origin (see :meth:`_lattice`): O = t + Mᵀ·offset.
+        """
+        if c.fill_kind not in ("universe", "lattice") or not c.fill:
+            return []
+        t = np.array([r(v) for v in c.translation] if c.translation else [0.0, 0.0, 0.0])
+        angles = [r(v) for v in c.rotation] if c.rotation else [0.0, 0.0, 0.0]
+        m = rotation_matrix(angles) if any(angles) else None
+        offset = np.zeros(3)
+        if c.fill_kind == "lattice":
             lat = model.lattices[c.fill]
-            # The [0,0,0] element is centred on the lattice universe origin; shift it into place.
             if isinstance(lat, HexLattice):
-                tx, ty = r(lat.center[0]), r(lat.center[1])
+                offset[:2] = r(lat.center[0]), r(lat.center[1])
             else:
                 px, py = (r(v) for v in lat.pitch)
-                tx, ty = r(lat.lower_left[0]) + px / 2, r(lat.lower_left[1]) + py / 2
-            return [f"fill={uni_ids[c.fill]}", f"({num(tx)} {num(ty)} 0)"]
-        return []
+                offset[:2] = r(lat.lower_left[0]) + px / 2, r(lat.lower_left[1]) + py / 2
+        origin = t + (m.T @ offset if m is not None else offset)
+        values = [*origin, *(m.flatten() if m is not None else [])]
+        if not any(values):
+            return [f"fill={uni_ids[c.fill]}"]
+        words = [num(v) for v in values]
+        return [f"fill={uni_ids[c.fill]}", f"({words[0]}", *words[1:-1], f"{words[-1]})"]
 
     @staticmethod
     def _lattice(lat: Lattice, cell_id: int, uni_ids: dict[str, int], r: Resolver,

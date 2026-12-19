@@ -45,7 +45,12 @@ def _lattice(lat: Lattice) -> dict[str, Any]:
                                "orientation": lat.orientation,
                                "rings": [list(r) for r in lat.rings], "outer": lat.outer}
     return _entity(lat) | {"type": "rect", "lower_left": list(lat.lower_left),
-                           "pitch": list(lat.pitch), "universes": [list(r) for r in lat.universes]}
+                           "pitch": list(lat.pitch), "universes": [list(r) for r in lat.universes],
+                           "outer": lat.outer}
+
+
+def _triple(v: list[Any] | None) -> tuple[Any, Any, Any] | None:
+    return (v[0], v[1], v[2]) if v else None
 
 
 def to_dict(model: Model) -> dict[str, Any]:
@@ -72,9 +77,12 @@ def to_dict(model: Model) -> dict[str, Any]:
             "fraction_type": m.fraction_type,
             "components": [[c.name, c.fraction] for c in m.components],
             "temperature": m.temperature, "thermal": list(m.thermal),
-            "depletable": m.depletable} for m in model.materials.values()],
+            "depletable": m.depletable, "volume": m.volume} for m in model.materials.values()],
         "cells": [_entity(c) | {"region": region(c), "fill_kind": c.fill_kind, "fill": c.fill,
-                                "temperature": c.temperature} for c in model.cells.values()],
+                                "temperature": c.temperature}
+                  | ({"translation": list(c.translation)} if c.translation else {})
+                  | ({"rotation": list(c.rotation)} if c.rotation else {})
+                  for c in model.cells.values()],
         "universes": [_entity(u) | {"cells": list(u.cells)} for u in model.universes.values()],
         "lattices": [_lattice(lat) for lat in model.lattices.values()],
         "groups": [_entity(g) | {"members": list(g.members)} for g in model.groups.values()],
@@ -110,7 +118,7 @@ def from_dict(data: dict[str, Any]) -> Model:
             fraction_type=d["fraction_type"],
             components=[Component(name=n, fraction=f) for n, f in d["components"]],
             temperature=d.get("temperature"), thermal=list(d.get("thermal", [])),
-            depletable=d.get("depletable", False))
+            depletable=d.get("depletable", False), volume=d.get("volume"))
 
     def resolve(uid: str) -> str:
         if uid not in model.surfaces:
@@ -120,7 +128,9 @@ def from_dict(data: dict[str, Any]) -> Model:
     for d in data["cells"]:
         model.cells[d["uid"]] = Cell(**_common(d), region=parse_region(d["region"], resolve),
                                      fill_kind=d["fill_kind"], fill=d.get("fill"),
-                                     temperature=d.get("temperature"))
+                                     temperature=d.get("temperature"),
+                                     translation=_triple(d.get("translation")),
+                                     rotation=_triple(d.get("rotation")))
     for d in data["universes"]:
         model.universes[d["uid"]] = Universe(**_common(d), cells=list(d["cells"]))
     for d in data["lattices"]:
@@ -132,7 +142,7 @@ def from_dict(data: dict[str, Any]) -> Model:
         else:
             model.lattices[d["uid"]] = RectLattice(
                 **_common(d), lower_left=tuple(d["lower_left"]), pitch=tuple(d["pitch"]),
-                universes=[list(r) for r in d["universes"]])
+                universes=[list(r) for r in d["universes"]], outer=d.get("outer"))
     for d in data["groups"]:
         model.groups[d["uid"]] = Group(**_common(d), members=list(d["members"]))
     errors = model.validate()

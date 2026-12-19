@@ -17,7 +17,9 @@ from ..core.model import (DENSITY_UNITS, FILL_KINDS, FRACTION_TYPES, Cell, Compo
 from ..core.nuclides import parse_name
 from ..core.region import RegionError, format_region, parse_region
 from ..core.surfaces import BOUNDARY_TYPES, KINDS
+from ..core.transform import move_surface
 from .document import ModelDocument
+from .lattice_editor import LatticeEditor
 from .model_tree import PARAMETERS, SETTINGS
 
 Commit = Callable[[Model, str], None]
@@ -32,6 +34,13 @@ def _expr(m: Model, text: str) -> Expr:
 
 def _opt_expr(m: Model, text: str) -> Expr | None:
     return _expr(m, text) if text.strip() else None
+
+
+def _exprs(m: Model, text: str, n: int) -> tuple[Expr, ...]:
+    values = tuple(_expr(m, x) for x in text.split(",") if x.strip())
+    if len(values) != n:
+        raise ValueError(f"expected {n} comma-separated values")
+    return values
 
 
 def _text(v: Expr | None) -> str:
@@ -53,6 +62,7 @@ class PropertiesPanel(QScrollArea):
         super().__init__()
         self.doc = doc
         self.setWidgetResizable(True)
+        self._paint_universe: str | None = None  # lattice editor palette, kept across rebuilds
         self._timer = QTimer(self, singleShot=True, interval=0)
         self._timer.timeout.connect(self.rebuild)
         doc.selection_changed.connect(lambda _uid: self._timer.start())
@@ -213,6 +223,32 @@ class PropertiesPanel(QScrollArea):
                     lambda mm, v: setattr(mm.surfaces[s.uid], "boundary", v))
         users = [c.name for c in m.references(s.uid)]
         self._form.addRow("Used by", QLabel(", ".join(users) or "(unused)"))
+        self._move_surface(s)
+
+    def _move_surface(self, s: Surface) -> None:
+        """Translate / rotate the surface in place (rotations turn it into a plane/quadric)."""
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        shift = QLineEdit()
+        shift.setPlaceholderText("translate dx, dy, dz")
+        turn = QLineEdit()
+        turn.setPlaceholderText("rotate about x, y, z [deg]")
+        apply = QPushButton("Move surface")
+        for w in (shift, turn, apply):
+            lay.addWidget(w)
+
+        def move(mm: Model) -> None:
+            r = mm.resolver()
+            t = [r(v) for v in _exprs(mm, shift.text(), 3)] if shift.text().strip() else [0] * 3
+            a = [r(v) for v in _exprs(mm, turn.text(), 3)] if turn.text().strip() else [0] * 3
+            surf = mm.surfaces[s.uid]
+            values = {k: r(v) for k, v in surf.coeffs.items()}
+            kind, coeffs = move_surface(surf.kind, surf.coeffs, values, t, a)
+            surf.kind, surf.coeffs = kind, {p: coeffs[p] for p in KINDS[kind].params}
+
+        apply.clicked.connect(lambda: self._commit("Move surface", move))
+        self._form.addRow("Move", box)
 
     def _material(self, mat: Material) -> None:
         uid = mat.uid
@@ -251,6 +287,9 @@ class PropertiesPanel(QScrollArea):
             get(mm), "thermal", [x.strip() for x in t.split(",") if x.strip()])
         ).setPlaceholderText("e.g. H_in_H2O")
         self._check("Depletable", mat.depletable, lambda mm, v: setattr(get(mm), "depletable", v))
+        self._line("Volume [cm³]", _text(mat.volume),
+                   lambda mm, t: setattr(get(mm), "volume", _opt_expr(mm, t))
+                   ).setPlaceholderText("Tools > Estimate volumes")
 
     def _cell(self, m: Model, c: Cell) -> None:
         uid = c.uid
@@ -267,12 +306,15 @@ class PropertiesPanel(QScrollArea):
             cell = mm.cells[uid]
             if kind == "void":
                 cell.fill_kind, cell.fill = "void", None
+                cell.translation = cell.rotation = None
                 return
             pool = {"material": mm.materials, "universe": mm.universes,
                     "lattice": mm.lattices}[kind]
             if not pool:
                 raise ValueError(f"no {kind} to fill with; create one first")
             cell.fill_kind, cell.fill = kind, next(iter(pool))
+            if kind == "material":
+                cell.translation = cell.rotation = None
 
         self._combo("Fill", list(FILL_KINDS), c.fill_kind, set_kind)
         if c.fill_kind != "void":
@@ -282,6 +324,14 @@ class PropertiesPanel(QScrollArea):
                         [e.name for e in pool.values()])
         self._line("Temperature [K]", _text(c.temperature),
                    lambda mm, t: setattr(mm.cells[uid], "temperature", _opt_expr(mm, t)))
+        if c.fill_kind in ("universe", "lattice"):
+            for attr, label, hint in (("translation", "Fill translation", "dx, dy, dz"),
+                                      ("rotation", "Fill rotation [deg]", "about x, y, z")):
+                def set_tr(mm: Model, t: str, attr: str = attr) -> None:
+                    setattr(mm.cells[uid], attr, _exprs(mm, t, 3) if t.strip() else None)
+                value = getattr(c, attr)
+                self._line(label, ", ".join(_text(v) for v in value) if value else "", set_tr
+                           ).setPlaceholderText(hint)
 
         def move(mm: Model, target: str) -> None:
             mm.universe_of(uid).cells.remove(uid)
@@ -305,6 +355,13 @@ class PropertiesPanel(QScrollArea):
 
             self._line(f"Lower left {axis}", _text(lat.lower_left[i]), set_ll)
             self._line(f"Pitch {axis}", _text(lat.pitch[i]), set_pitch)
+        self._combo("Outer", ["", *m.universes], lat.outer or "",
+                    lambda mm, v: setattr(mm.lattices[uid], "outer", v or None),
+                    ["(none: undefined)", *(u.name for u in m.universes.values())])
+        editor = LatticeEditor(m, lat, lambda fn: self._commit("Edit lattice", fn),
+                               self._paint_universe)
+        editor.paint_changed.connect(lambda u: setattr(self, "_paint_universe", u))
+        self._form.addRow(editor)
 
         def set_grid(mm: Model, text: str) -> None:
             rows = [[mm.find("universe", n.strip()).uid for n in line.split(",")]
@@ -337,6 +394,10 @@ class PropertiesPanel(QScrollArea):
         self._combo("Outer", ["", *m.universes], lat.outer or "",
                     lambda mm, v: setattr(get(mm), "outer", v or None),
                     ["(none: undefined)", *(u.name for u in m.universes.values())])
+        editor = LatticeEditor(m, lat, lambda fn: self._commit("Edit lattice", fn),
+                               self._paint_universe)
+        editor.paint_changed.connect(lambda u: setattr(self, "_paint_universe", u))
+        self._form.addRow(editor)
 
         def set_rings(mm: Model, text: str) -> None:
             get(mm).rings = [[mm.find("universe", n.strip()).uid for n in line.split(",")]
@@ -374,12 +435,7 @@ class PropertiesPanel(QScrollArea):
             return fn
 
         def triple(n: int) -> Callable[[Model, str], tuple[Expr, ...]]:
-            def parse(mm: Model, t: str) -> tuple[Expr, ...]:
-                vals = tuple(_expr(mm, x) for x in t.split(",") if x.strip())
-                if len(vals) != n:
-                    raise ValueError(f"expected {n} comma-separated values")
-                return vals
-            return parse
+            return lambda mm, t: _exprs(mm, t, n)
 
         self._line("Particles", str(st.particles), set_int("particles"))
         self._line("Batches", str(st.batches), set_int("batches"))
