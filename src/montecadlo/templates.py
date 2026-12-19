@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from .core.model import Cell, Component, Group, Material, Model, RectLattice, Surface, Universe
+from .core.model import (Cell, Component, Group, HexLattice, Material, Model, RectLattice, Surface,
+                         Universe)
 from .core.region import parse_region
 
 
@@ -70,11 +71,11 @@ def godiva() -> Model:
     return m
 
 
-def assembly_3x3() -> Model:
-    """3x3 lattice of fuel pins with one guide tube (top-right) and one water hole (bottom-middle)."""
-    m = Model(name="3x3 assembly",
-              parameters={"pitch": 1.26, "r_fuel": 0.4096, "r_gt_in": 0.561, "r_clad": 0.475,
-                          "r_gt_out": 0.602})
+_PIN_PARAMS = {"r_fuel": 0.4096, "r_clad": 0.475, "r_gt_in": 0.561, "r_gt_out": 0.602}
+
+
+def _pin_universes(m: Model) -> tuple[Universe, Universe, Universe]:
+    """Fuel pin, guide tube and water-hole universes (needs the _PIN_PARAMS parameters)."""
     fuel, zirc, water = _pin_materials(m)
     m.add(Surface(name="fuel_or", kind="z-cylinder", coeffs={"r": "r_fuel"}))
     m.add(Surface(name="clad_or", kind="z-cylinder", coeffs={"r": "r_clad"}))
@@ -99,7 +100,13 @@ def assembly_3x3() -> Model:
 
     hole = m.add(Universe(name="water hole"))
     m.add(Cell(name="hole water", fill_kind="material", fill=water.uid), universe=hole.uid)
+    return pin, gt, hole
 
+
+def assembly_3x3() -> Model:
+    """3x3 lattice of fuel pins with one guide tube (top-right) and one water hole (bottom-middle)."""
+    m = Model(name="3x3 assembly", parameters={"pitch": 1.26, **_PIN_PARAMS})
+    pin, gt, hole = _pin_universes(m)
     P, G, W = pin.uid, gt.uid, hole.uid
     lat = m.add(RectLattice(name="assembly lattice", lower_left=("-1.5*pitch", "-1.5*pitch"),
                             pitch=("pitch", "pitch"),
@@ -112,8 +119,31 @@ def assembly_3x3() -> Model:
     return m
 
 
+def hex_core(orientation: str = "y") -> Model:
+    """Four-ring hexagonal lattice of pins in a water-filled vessel with a vacuum boundary.
+
+    Guide tubes and a water hole sit at asymmetric positions so that any mix-up of the
+    ring order or orientation changes the geometry.
+    """
+    m = Model(name=f"Hexagonal core ({orientation}-orientation)",
+              parameters={"pitch": 1.4, **_PIN_PARAMS, "r_vessel": "2.9*pitch"})
+    pin, gt, hole = _pin_universes(m)
+    P, G, W = pin.uid, gt.uid, hole.uid
+    rings = [[P] * 18, [P] * 12, [P] * 6, [P]]  # outermost first
+    rings[0][4] = G
+    rings[1][0] = G
+    rings[2][1] = W
+    lat = m.add(HexLattice(name="core lattice", pitch="pitch", orientation=orientation,
+                           rings=rings, outer=W))
+    m.add(Surface(name="vessel", kind="z-cylinder", coeffs={"r": "r_vessel"}, boundary="vacuum"))
+    m.add(Cell(name="core", region=_region(m, "-vessel"), fill_kind="lattice", fill=lat.uid))
+    m.settings.source_box = ("-2.5*pitch", "-2.5*pitch", -1.0, "2.5*pitch", "2.5*pitch", 1.0)
+    return m
+
+
 TEMPLATES: dict[str, tuple[str, Callable[[], Model]]] = {
     "pincell": ("PWR pin cell", pin_cell),
     "godiva": ("Godiva (bare HEU sphere)", godiva),
     "assembly3x3": ("3x3 lattice assembly", assembly_3x3),
+    "hexcore": ("Small hexagonal core", hex_core),
 }

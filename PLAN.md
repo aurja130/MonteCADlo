@@ -74,15 +74,18 @@ Data model:
 - Serpent: square lattice (type 1) rows are listed bottom row first; centre coordinates, single pitch.
 - Serpent ZAIDs for metastables: `Z*1000 + A + 100*m` (Am-242m = 95342).
 - OpenMC: `RectLattice.universes` rows are top row first; universe and lattice IDs share one namespace.
+- Hex lattices: core uses OpenMC's ring layout. Serpent type 2 (X-type) = orientation `x`, fast index along 0°, slow along 60°; type 3 (Y-type) = orientation `y`, fast along 90°, slow along 30°; positions of the n×n parallelogram outside the rings get the outer universe (or a synthetic empty one).
+- MCNP: element [1,0,0] lies beyond the 1st lattice surface, [-1,0,0] the 2nd, [0,±1,0] the 3rd/4th, [-1,1,0]/[1,-1,0] the 5th/6th (LAT=2). Fill universes are positioned relative to element [0,0,0], so the exporter centres [0,0,0] on the lattice-universe origin and shifts it with `fill=L (tx ty 0)`. Cells need at least one surface: "everywhere" cells use `-S : S` with a huge sphere. Metastable ZAIDs: `Z*1000 + A + 300 + 100*m`.
 
 ## Verification strategy
 
 - Unit tests for expressions, regions, classification, JSON round trip, capability checks.
 - **Cross-checks against real codes** (skipped when codes are absent):
-  - OpenMC: `openmc.lib.find_material` at sample points must match our classifier; k-eff for Godiva ≈ 1.
-  - Serpent: `sss2 -plot` PNG pixel colours (material `rgb`) must match our classifier; k-eff for Godiva ≈ 1.
+  - OpenMC: `openmc.lib.find_material` at sample points must match our classifier (pin cell, rect and both hex orientations); k-eff for Godiva ≈ 1.
+  - Serpent: `sss2 -plot` PNG pixel colours (material `rgb`) must match our classifier (rect and both hex orientations); k-eff for Godiva ≈ 1.
   - Pin cell / lattice k∞ OpenMC vs Serpent within library-difference tolerance.
-- Env: `MONTECADLO_OPENMC_PYTHON` = interpreter with `openmc` importable; `openmc` and `sss2` on PATH; usual cross-section env vars.
+  - MCNP (not runnable here): decks are converted back with the independent openmc_mcnp_adapter and run in OpenMC (Godiva k-eff, pin-cell k∞ vs the OpenMC export, `find_material` maps). The adapter has no LAT=2 support, so hex MCNP decks are only checked against the manual's element convention in a unit test.
+- Env: `MONTECADLO_OPENMC_PYTHON` = interpreter with `openmc` importable; `MONTECADLO_MCNP_ADAPTER` = adapter `src` dir (or install it there); `openmc` and `sss2` on PATH; usual cross-section env vars.
 
 ## Milestones
 
@@ -97,9 +100,12 @@ Data model:
 - [x] GUI: main window, tree with visibility, slice view (pan/zoom/plane/probe/pick), properties editor with undo, live preview, export, geometry check
 
 ### M2 — breadth
-- [ ] Hex lattices (OpenMC `x`/`y` orientation ↔ Serpent types 2/3), cross-checked by point queries
+- [x] Hex lattices (OpenMC `x`/`y` orientation ↔ Serpent types 2/3 ↔ MCNP LAT=2), cross-checked by point queries
 - [ ] Cones, tori, general quadric; surface/fill transforms (translation, rotation)
-- [ ] MCNP exporter (`*` BCs, graveyard, IMP), PHITS exporter
+- [x] MCNP exporter (`*`/`+` BCs, graveyard, IMP, LAT=1/2, TMP, MT)
+- [ ] PHITS exporter
+- [ ] Run hex MCNP decks through MCNP (or an adapter with LAT=2) once available
+- [ ] Outer universe for rectangular lattices
 - [ ] Primitive generators (box, cylinder, hex prism, pin builder) in GUI
 - [ ] Lattice grid editor; material library (~50 common materials, PNNL-15870) + enrichment helper
 - [ ] Stochastic volume/mass estimation (then Serpent `burn 1` + `vol`)

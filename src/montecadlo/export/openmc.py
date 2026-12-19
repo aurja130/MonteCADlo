@@ -5,7 +5,7 @@ Running the script writes ``model.xml``; ``openmc`` then runs it.
 
 from __future__ import annotations
 
-from ..core.model import Model
+from ..core.model import HexLattice, Model
 from ..core.region import Complement, Halfspace, Intersection, Region, Union
 from .base import (DEFAULT_PROFILE, DataProfile, ExportResult, Issue, assign_ids,
                    definition_order, num, prepare, unreachable_issues)
@@ -100,6 +100,18 @@ class OpenMCExporter:
                 lat = model.lattices[uid]
                 v = var[uid]
                 w(f"    # Lattice {lat.name!r}")
+                if isinstance(lat, HexLattice):
+                    w(f"    {v} = openmc.HexLattice(lattice_id={fill_ids[uid]}, name={lat.name!r})")
+                    w(f"    {v}.center = ({', '.join(num(r(x)) for x in lat.center)})")
+                    w(f"    {v}.pitch = ({num(r(lat.pitch))},)")
+                    w(f"    {v}.orientation = {lat.orientation!r}")
+                    w(f"    {v}.universes = [  # rings, outermost first")
+                    for ring in lat.rings:
+                        w(f"        [{', '.join(var[u] for u in ring)}],")
+                    w("    ]")
+                    if lat.outer:
+                        w(f"    {v}.outer = {var[lat.outer]}")
+                    continue
                 w(f"    {v} = openmc.RectLattice(lattice_id={fill_ids[uid]}, name={lat.name!r})")
                 w(f"    {v}.lower_left = ({', '.join(num(r(x)) for x in lat.lower_left)})")
                 w(f"    {v}.pitch = ({', '.join(num(r(x)) for x in lat.pitch)})")

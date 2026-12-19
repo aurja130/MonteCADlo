@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 from ..core.expr import Expr, ExprError, validate
 from ..core.geometry import Geometry, GeometryError
 from ..core.model import (DENSITY_UNITS, FILL_KINDS, FRACTION_TYPES, Cell, Component, Entity,
-                          Group, Material, Model, RectLattice, Surface, Universe)
+                          Group, HexLattice, Material, Model, RectLattice, Surface, Universe)
 from ..core.nuclides import parse_name
 from ..core.region import RegionError, format_region, parse_region
 from ..core.surfaces import BOUNDARY_TYPES, KINDS
@@ -164,6 +164,8 @@ class PropertiesPanel(QScrollArea):
                     self._material(e)
                 case Cell():
                     self._cell(m, e)
+                case HexLattice():
+                    self._hex_lattice(m, e)
                 case RectLattice():
                     self._lattice(m, e)
                 case Universe():
@@ -312,6 +314,38 @@ class PropertiesPanel(QScrollArea):
         grid = "\n".join(", ".join(m.universes[u].name for u in row)
                          for row in reversed(lat.universes))
         self._block("Universes", grid, set_grid, "top row first; universe names separated by commas")
+
+    def _hex_lattice(self, m: Model, lat: HexLattice) -> None:
+        uid = lat.uid
+
+        def get(mm: Model) -> HexLattice:
+            hexlat = mm.lattices[uid]
+            assert isinstance(hexlat, HexLattice)
+            return hexlat
+
+        for i, axis in enumerate("xy"):
+            def set_center(mm: Model, t: str, i: int = i) -> None:
+                c = list(get(mm).center)
+                c[i] = _expr(mm, t)
+                get(mm).center = (c[0], c[1])
+
+            self._line(f"Centre {axis}", _text(lat.center[i]), set_center)
+        self._line("Pitch", _text(lat.pitch), lambda mm, t: setattr(get(mm), "pitch", _expr(mm, t)))
+        self._combo("Orientation", ["y", "x"], lat.orientation,
+                    lambda mm, v: setattr(get(mm), "orientation", v),
+                    ["y: flat faces ⟂ y", "x: flat faces ⟂ x"])
+        self._combo("Outer", ["", *m.universes], lat.outer or "",
+                    lambda mm, v: setattr(get(mm), "outer", v or None),
+                    ["(none: undefined)", *(u.name for u in m.universes.values())])
+
+        def set_rings(mm: Model, text: str) -> None:
+            get(mm).rings = [[mm.find("universe", n.strip()).uid for n in line.split(",")]
+                             for line in text.splitlines() if line.strip()]
+
+        rings = "\n".join(", ".join(m.universes[u].name for u in ring) for ring in lat.rings)
+        self._block("Rings", rings, set_rings,
+                    "one ring per line, outermost first; each ring starts at the top (y) or "
+                    "right (x) element and runs clockwise")
 
     def _parameters(self, m: Model) -> None:
         def set_params(mm: Model, text: str) -> None:

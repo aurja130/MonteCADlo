@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QWheelEve
 from PySide6.QtWidgets import QWidget
 
 from ..core.geometry import AXES, Classification, Geometry, GeometryError, slice_points
-from ..core.model import Model
+from ..core.model import HexLattice, Model
 from ..core.region import surfaces_in
 
 BACKGROUND = (48, 50, 56)  # undefined / hidden
@@ -257,8 +257,14 @@ class SliceView(QWidget):
                 break
             cell = m.cells[step.cell]
             if step.lattice:
-                lat, ix, iy = step.lattice
-                parts.append(f"{cell.name} → {m.lattices[lat].name}[{ix},{iy}]")
+                lat_uid, i, j = step.lattice
+                lattice = m.lattices[lat_uid]
+                hexagonal = isinstance(lattice, HexLattice)
+                if i < 0:
+                    where = "outer" if hexagonal and lattice.outer else "outside"
+                else:
+                    where = f"ring {i}, pos {j}" if hexagonal else f"{i},{j}"
+                parts.append(f"{cell.name} → {lattice.name}[{where}]")
             elif cell.fill_kind == "universe":
                 parts.append(f"{cell.name} →")
             else:

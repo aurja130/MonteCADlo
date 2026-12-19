@@ -7,8 +7,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
+from ..core import hexgrid
 from ..core.expr import ExprError, Resolver
-from ..core.model import Entity, Model
+from ..core.model import Entity, HexLattice, Model
+from ..core.region import Halfspace, Intersection, Region, Union
 
 Severity = Literal["error", "warning"]
 
@@ -48,15 +50,22 @@ class DataProfile:
     serpent_natural: frozenset[str] = frozenset()
     serpent_acelib: str | None = None  # None: rely on SERPENT_ACELIB
     openmc_thermal_prefix: str = "c_"
+    mcnp_suffix: str = ".80c"
+    mcnp_thermal: dict[str, str] = field(default_factory=dict)  # generic S(a,b) -> MT table
+    mcnp_natural: frozenset[str] = frozenset()
 
 
 PROFILES: dict[str, DataProfile] = {
     "endfb71": DataProfile(
         name="endfb71",
-        description="ENDF/B-VII.1 (Serpent .03c = 300 K); OpenMC uses its cross_sections.xml",
+        description="ENDF/B-VII.1 (Serpent .03c = 300 K, MCNP .80c = 293.6 K); "
+                    "OpenMC uses its cross_sections.xml",
         serpent_thermal={"H_in_H2O": ("lwj3.00t", "1001"), "H_in_D2O": ("hwj3.00t", "1002"),
                          "D_in_D2O": ("hwj3.00t", "1002"), "C_in_graphite": ("grj3.00t", "6000")},
         serpent_natural=frozenset({"C"}),
+        mcnp_thermal={"H_in_H2O": "lwtr.20t", "D_in_D2O": "hwtr.20t",
+                      "C_in_graphite": "grph.20t"},
+        mcnp_natural=frozenset({"C"}),
     ),
 }
 DEFAULT_PROFILE = PROFILES["endfb71"]
@@ -153,9 +162,8 @@ def definition_order(model: Model) -> list[tuple[str, str]]:
         if lat in seen:
             return
         seen.add(lat)
-        for row in model.lattices[lat].universes:
-            for u in row:
-                visit_universe(u)
+        for u in model.lattices[lat].all_universes():
+            visit_universe(u)
         order.append(("lattice", lat))
 
     visit_universe(model.root)
@@ -166,6 +174,31 @@ def unreachable_issues(model: Model, order: list[tuple[str, str]]) -> list[Issue
     reachable = {uid for _, uid in order}
     return [Issue("warning", f"universe {u.name!r} is not used by the geometry; not exported", u.uid)
             for u in model.universes.values() if u.uid not in reachable]
+
+
+def csg_text(node: Region, name: dict[str, str], nested: bool = False) -> str:
+    """MCNP/Serpent region syntax: '-s' inside, 's' outside, space = and, ':' = or.
+
+    Complements must be removed first (:func:`~montecadlo.core.region.without_complements`).
+    Intersection binds tighter than union; nested unions are parenthesized.
+    """
+    match node:
+        case Halfspace(surface=s, positive=p):
+            return name[s] if p else "-" + name[s]
+        case Intersection(nodes=nodes):
+            return " ".join(csg_text(c, name, True) for c in nodes)
+        case Union(nodes=nodes):
+            text = " : ".join(csg_text(c, name, True) for c in nodes)
+            return f"({text})" if nested else text
+    raise TypeError(node)
+
+
+def hex_layout(lat: HexLattice) -> dict[tuple[int, int], str]:
+    """Axial coordinates (see ``core.hexgrid``) -> universe uid for every ring element."""
+    layout: dict[tuple[int, int], str] = {}
+    for cells, uids in zip(hexgrid.ring_positions(lat.num_rings), lat.rings):
+        layout.update(zip(cells, uids))
+    return layout
 
 
 def num(v: float) -> str:

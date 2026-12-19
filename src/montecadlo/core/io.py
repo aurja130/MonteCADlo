@@ -7,8 +7,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .model import (Cell, Component, Entity, Group, Material, Model, RectLattice, RunSettings,
-                    Surface, Universe)
+from .model import (Cell, Component, Entity, Group, HexLattice, Lattice, Material, Model,
+                    RectLattice, RunSettings, Surface, Universe)
 from .region import format_region, parse_region
 
 FORMAT = "montecadlo"
@@ -39,6 +39,15 @@ def _common(d: dict[str, Any]) -> dict[str, Any]:
             "color": tuple(d["color"]) if d.get("color") else None}
 
 
+def _lattice(lat: Lattice) -> dict[str, Any]:
+    if isinstance(lat, HexLattice):
+        return _entity(lat) | {"type": "hex", "center": list(lat.center), "pitch": lat.pitch,
+                               "orientation": lat.orientation,
+                               "rings": [list(r) for r in lat.rings], "outer": lat.outer}
+    return _entity(lat) | {"type": "rect", "lower_left": list(lat.lower_left),
+                           "pitch": list(lat.pitch), "universes": [list(r) for r in lat.universes]}
+
+
 def to_dict(model: Model) -> dict[str, Any]:
     def region(c: Cell) -> str:
         return format_region(c.region, lambda uid: uid)
@@ -67,10 +76,7 @@ def to_dict(model: Model) -> dict[str, Any]:
         "cells": [_entity(c) | {"region": region(c), "fill_kind": c.fill_kind, "fill": c.fill,
                                 "temperature": c.temperature} for c in model.cells.values()],
         "universes": [_entity(u) | {"cells": list(u.cells)} for u in model.universes.values()],
-        "lattices": [_entity(lat) | {"type": "rect", "lower_left": list(lat.lower_left),
-                                     "pitch": list(lat.pitch),
-                                     "universes": [list(r) for r in lat.universes]}
-                     for lat in model.lattices.values()],
+        "lattices": [_lattice(lat) for lat in model.lattices.values()],
         "groups": [_entity(g) | {"members": list(g.members)} for g in model.groups.values()],
     }
 
@@ -118,9 +124,15 @@ def from_dict(data: dict[str, Any]) -> Model:
     for d in data["universes"]:
         model.universes[d["uid"]] = Universe(**_common(d), cells=list(d["cells"]))
     for d in data["lattices"]:
-        model.lattices[d["uid"]] = RectLattice(
-            **_common(d), lower_left=tuple(d["lower_left"]), pitch=tuple(d["pitch"]),
-            universes=[list(r) for r in d["universes"]])
+        if d["type"] == "hex":
+            model.lattices[d["uid"]] = HexLattice(
+                **_common(d), center=tuple(d["center"]), pitch=d["pitch"],
+                orientation=d["orientation"], rings=[list(r) for r in d["rings"]],
+                outer=d.get("outer"))
+        else:
+            model.lattices[d["uid"]] = RectLattice(
+                **_common(d), lower_left=tuple(d["lower_left"]), pitch=tuple(d["pitch"]),
+                universes=[list(r) for r in d["universes"]])
     for d in data["groups"]:
         model.groups[d["uid"]] = Group(**_common(d), members=list(d["members"]))
     errors = model.validate()

@@ -12,7 +12,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .model import Cell, Model
+from . import hexgrid
+from .model import Cell, HexLattice, Model
 from .region import evaluate
 from .surfaces import KINDS
 
@@ -36,17 +37,58 @@ class Classification:
 class ProbeStep:
     universe: str
     cell: str | None  # None: no cell of the universe contains the point
-    lattice: tuple[str, int, int] | None = None  # (lattice uid, ix, iy) entered from this cell
+    # (lattice uid, i, j) entered from this cell: (ix, iy) for rectangular lattices,
+    # (ring, position) in ring layout for hexagonal ones; (-1, -1) = outside / outer universe
+    lattice: tuple[str, int, int] | None = None
     local: tuple[float, float, float] = (0.0, 0.0, 0.0)  # coordinates in this universe
 
 
 @dataclass(frozen=True)
-class _Lattice:
+class _Rect:
     llx: float
     lly: float
     px: float
     py: float
     grid: np.ndarray  # [iy, ix] -> universe index into Geometry.universe_uids
+
+    def locate(self, x: np.ndarray, y: np.ndarray):
+        """(universe index or -1, local x, local y, i, j) per point."""
+        ny, nx = self.grid.shape
+        ix = np.floor((x - self.llx) / self.px).astype(np.intp)
+        iy = np.floor((y - self.lly) / self.py).astype(np.intp)
+        ok = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
+        uni = np.full(len(x), -1, np.intp)
+        uni[ok] = self.grid[iy[ok], ix[ok]]
+        xl = x - (self.llx + (ix + 0.5) * self.px)
+        yl = y - (self.lly + (iy + 0.5) * self.py)
+        ix[~ok], iy[~ok] = -1, -1
+        return uni, xl, yl, ix, iy
+
+
+@dataclass(frozen=True)
+class _Hex:
+    cx: float
+    cy: float
+    e1: np.ndarray
+    e2: np.ndarray
+    n: int  # rings
+    grid: np.ndarray  # [a + n - 1, b + n - 1] -> universe index (-1 outside the rings)
+    ring: np.ndarray  # same layout -> ring index (outermost = 0)
+    pos: np.ndarray  # same layout -> position within the ring
+    outer: int  # universe index beyond the rings, -1 = undefined
+
+    def locate(self, x: np.ndarray, y: np.ndarray):
+        a, b = hexgrid.nearest(x - self.cx, y - self.cy, self.e1, self.e2)
+        inside = hexgrid.distance(a, b) <= self.n - 1
+        uni = np.full(len(x), self.outer, np.intp)
+        ia, ib = a[inside] + self.n - 1, b[inside] + self.n - 1
+        uni[inside] = self.grid[ia, ib]
+        i = np.full(len(x), -1, np.intp)
+        j = np.full(len(x), -1, np.intp)
+        i[inside], j[inside] = self.ring[ia, ib], self.pos[ia, ib]
+        xl = x - self.cx - (a * self.e1[0] + b * self.e2[0])
+        yl = y - self.cy - (a * self.e1[1] + b * self.e2[1])
+        return uni, xl, yl, i, j
 
 
 class Geometry:
@@ -66,14 +108,30 @@ class Geometry:
                       for uid, s in model.surfaces.items()}
         self.universe_uids = list(model.universes)
         self._uindex = uindex = {u: i for i, u in enumerate(self.universe_uids)}
-        self._lattices: dict[str, _Lattice] = {}
+        self._lattices: dict[str, _Rect | _Hex] = {}
         for uid, lat in model.lattices.items():
+            if isinstance(lat, HexLattice):
+                p = r(lat.pitch)
+                if p <= 0:
+                    raise GeometryError(f"lattice {lat.name!r}: pitch must be positive")
+                n = lat.num_rings
+                grid = np.full((2 * n - 1, 2 * n - 1), -1, np.intp)
+                ring, pos = grid.copy(), grid.copy()
+                for i, (cells, uids) in enumerate(zip(hexgrid.ring_positions(n), lat.rings)):
+                    for j, ((a, b), u) in enumerate(zip(cells, uids)):
+                        grid[a + n - 1, b + n - 1] = uindex[u]
+                        ring[a + n - 1, b + n - 1], pos[a + n - 1, b + n - 1] = i, j
+                e1, e2 = hexgrid.basis(lat.orientation, p)
+                outer = uindex[lat.outer] if lat.outer else -1
+                self._lattices[uid] = _Hex(r(lat.center[0]), r(lat.center[1]), e1, e2, n, grid,
+                                           ring, pos, outer)
+                continue
             px, py = (r(v) for v in lat.pitch)
             if px <= 0 or py <= 0:
                 raise GeometryError(f"lattice {lat.name!r}: pitch must be positive")
             grid = np.array([[uindex[u] for u in row] for row in lat.universes], dtype=np.intp)
             llx, lly = (r(v) for v in lat.lower_left)
-            self._lattices[uid] = _Lattice(llx, lly, px, py, grid)
+            self._lattices[uid] = _Rect(llx, lly, px, py, grid)
 
     def surface_values(self, uid: str, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
         fn, c = self._surf[uid]
@@ -135,16 +193,8 @@ class Geometry:
             case "universe":
                 self._universe(target, x, y, z, idx, out, check, depth + 1)
             case "lattice":
-                lat = self._lattices[target]
-                ny, nx = lat.grid.shape
-                ix = np.floor((x - lat.llx) / lat.px).astype(np.intp)
-                iy = np.floor((y - lat.lly) / lat.py).astype(np.intp)
-                ok = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
-                ix, iy, x, y, z, idx = ix[ok], iy[ok], x[ok], y[ok], z[ok], idx[ok]
-                xl = x - (lat.llx + (ix + 0.5) * lat.px)
-                yl = y - (lat.lly + (iy + 0.5) * lat.py)
-                uni = lat.grid[iy, ix]
-                for u in np.unique(uni):
+                uni, xl, yl, _, _ = self._lattices[target].locate(x, y)
+                for u in np.unique(uni[uni >= 0]):
                     m = uni == u
                     self._universe(self.universe_uids[u], xl[m], yl[m], z[m], idx[m], out, check,
                                    depth + 1)
@@ -182,16 +232,12 @@ class Geometry:
                 steps.append(ProbeStep(u_uid, cell.uid, local=local))
                 u_uid = target
             elif cell.fill_kind == "lattice":
-                lat = self._lattices[target]
-                ny, nx = lat.grid.shape
-                ix = int(np.floor((x[0] - lat.llx) / lat.px))
-                iy = int(np.floor((y[0] - lat.lly) / lat.py))
-                steps.append(ProbeStep(u_uid, cell.uid, (target, ix, iy), local))
-                if not (0 <= ix < nx and 0 <= iy < ny):
+                uni, xl, yl, i, j = self._lattices[target].locate(x, y)
+                steps.append(ProbeStep(u_uid, cell.uid, (target, int(i[0]), int(j[0])), local))
+                if uni[0] < 0:
                     return steps
-                x = x - (lat.llx + (ix + 0.5) * lat.px)
-                y = y - (lat.lly + (iy + 0.5) * lat.py)
-                u_uid = self.universe_uids[lat.grid[iy, ix]]
+                x, y = xl, yl
+                u_uid = self.universe_uids[uni[0]]
             else:
                 steps.append(ProbeStep(u_uid, cell.uid, local=local))
                 return steps

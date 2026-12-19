@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from ..core.expr import Resolver
-from ..core.model import Material, Model
+from ..core.model import HexLattice, Lattice, Material, Model
 from ..core.nuclides import expand_element, parse_name
 from ..core.region import Halfspace, Intersection, Region, Union, without_complements
-from .base import (DEFAULT_PROFILE, DataProfile, ExportResult, Issue, NameTable, definition_order,
-                   num, prepare, unreachable_issues)
+from .base import (DEFAULT_PROFILE, DataProfile, ExportResult, Issue, NameTable, csg_text,
+                   definition_order, hex_layout, num, prepare, unreachable_issues)
 
 _SURF = {"x-plane": "px", "y-plane": "py", "z-plane": "pz", "plane": "plane",
          "x-cylinder": "cylx", "y-cylinder": "cyly", "z-cylinder": "cylz", "sphere": "sph"}
@@ -16,19 +16,7 @@ _AXIS = {"x-plane": 0, "y-plane": 1, "z-plane": 2}
 # Serpent reserved words that must not be used as names
 _RESERVED = {"0", "outside", "void", "fill", "inf"}
 _BOUNDARY_SURF = "mcad_boundary"  # synthetic single-surface outer boundary
-
-
-def _region(node: Region, name: dict[str, str], nested: bool = False) -> str:
-    """Serpent syntax: '-s' inside, 's' outside, space = and, ':' = or (higher precedence: and)."""
-    match node:
-        case Halfspace(surface=s, positive=p):
-            return name[s] if p else "-" + name[s]
-        case Intersection(nodes=nodes):
-            return " ".join(_region(c, name, True) for c in nodes)
-        case Union(nodes=nodes):
-            text = " : ".join(_region(c, name, True) for c in nodes)
-            return f"({text})" if nested else text
-    raise TypeError(node)  # complements are removed before formatting
+_VOID_UNIVERSE = "mcad_void"  # fills hex-lattice positions beyond the rings without an outer
 
 
 def _zaid(nuclide: str, suffix: str) -> str:
@@ -53,8 +41,9 @@ class SerpentExporter:
         n_bc = sum(s.boundary != "transmission" for s in model.surfaces.values())
         surf_name = NameTable(reserved=_RESERVED | {_BOUNDARY_SURF})
         mat_name = NameTable(reserved=_RESERVED)
-        cell_name = NameTable(reserved=_RESERVED | {f"mcad_outside_{i}" for i in range(1, n_bc + 1)})
-        fill_name = NameTable(reserved=_RESERVED)  # universes and lattices share a namespace
+        cell_name = NameTable(reserved=_RESERVED | {"mcad_void_cell"}
+                              | {f"mcad_outside_{i}" for i in range(1, n_bc + 1)})
+        fill_name = NameTable(reserved=_RESERVED | {_VOID_UNIVERSE})  # universes + lattices
         names = {uid: surf_name(s) for uid, s in model.surfaces.items()}
         names |= {uid: mat_name(m) for uid, m in model.materials.items()}
         names |= {uid: cell_name(c) for uid, c in model.cells.items()}
@@ -78,21 +67,11 @@ class SerpentExporter:
 
         root_senses: dict[str, set[bool]] = {}  # surface uid -> senses used by root cells
         everywhere = False
+        need_void = False
         for kind, uid in order:
             w("")
             if kind == "lattice":
-                lat = model.lattices[uid]
-                px, py = (r(v) for v in lat.pitch)
-                if abs(px - py) > 1e-12 * max(px, py):
-                    issues.append(Issue("error", f"lattice {lat.name!r}: Serpent square lattices "
-                                        "need equal x and y pitch", uid))
-                nx, ny = lat.shape
-                x0 = r(lat.lower_left[0]) + nx * px / 2
-                y0 = r(lat.lower_left[1]) + ny * py / 2
-                w(f"% --- Lattice {lat.name!r} (rows listed bottom to top)")
-                w(f"lat {names[uid]} 1 {num(x0)} {num(y0)} {nx} {ny} {num(px)}")
-                for row in lat.universes:
-                    w(" ".join(names[u] for u in row))
+                need_void |= self._lattice(model.lattices[uid], names, r, issues, w)
                 continue
             u = model.universes[uid]
             w(f"% --- Universe {u.name!r}")
@@ -108,7 +87,7 @@ class SerpentExporter:
                 else:
                     fill = "fill " + names[c.fill]  # type: ignore[index]
                 region = None if c.region is None else without_complements(c.region)
-                text = "" if region is None else " " + _region(region, names)
+                text = "" if region is None else " " + csg_text(region, names)
                 w(f"cell {names[c_uid]} {names[uid]} {fill}{text}")
                 if uid == model.root:
                     everywhere |= region is None
@@ -117,6 +96,11 @@ class SerpentExporter:
             if uid == model.root and not everywhere:
                 for line in self._outside(model, root_senses, names, r, issues):
                     w(line)
+
+        if need_void:
+            w("")
+            w("% --- Empty universe for hexagonal lattice positions beyond the rings")
+            w(f"cell mcad_void_cell {_VOID_UNIVERSE} void")
 
         w("")
         w("% --- Materials")
@@ -138,6 +122,48 @@ class SerpentExporter:
             w(f'set acelib "{profile.serpent_acelib}"')
         result.files[self.filename] = "\n".join(out) + "\n"
         return result
+
+    @staticmethod
+    def _lattice(lat: Lattice, names: dict[str, str], r: Resolver, issues: list[Issue],
+                 w) -> bool:
+        """Write a lattice card; True if the synthetic void universe is needed."""
+        name = names[lat.uid]
+        if not isinstance(lat, HexLattice):
+            px, py = (r(v) for v in lat.pitch)
+            if abs(px - py) > 1e-12 * max(px, py):
+                issues.append(Issue("error", f"lattice {lat.name!r}: Serpent square lattices "
+                                    "need equal x and y pitch", lat.uid))
+            nx, ny = lat.shape
+            x0 = r(lat.lower_left[0]) + nx * px / 2
+            y0 = r(lat.lower_left[1]) + ny * py / 2
+            w(f"% --- Lattice {lat.name!r} (rows listed bottom to top)")
+            w(f"lat {name} 1 {num(x0)} {num(y0)} {nx} {ny} {num(px)}")
+            for row in lat.universes:
+                w(" ".join(names[u] for u in row))
+            return False
+
+        # Type 2 (X-type, faces perpendicular to x): fast index along u(0°), slow along u(60°).
+        # Type 3 (Y-type, faces perpendicular to y): fast index along u(90°), slow along u(30°).
+        # Both map onto the axial coordinates of core.hexgrid; positions of the n x n
+        # parallelogram outside the rings get the outer (or an empty) universe.
+        rings = lat.num_rings
+        n, c = 2 * rings - 1, rings - 1
+        layout = hex_layout(lat)
+        x_type = lat.orientation == "x"
+        filler = names[lat.outer] if lat.outer else _VOID_UNIVERSE
+        cx, cy = (r(v) for v in lat.center)
+        w(f"% --- Lattice {lat.name!r} ({'X' if x_type else 'Y'}-type hexagonal, {rings} rings)")
+        w(f"lat {name} {2 if x_type else 3} {num(cx)} {num(cy)} {n} {n} {num(r(lat.pitch))}")
+        need_void = False
+        for j in range(n):
+            row = []
+            for i in range(n):
+                di, dj = i - c, j - c
+                u = layout.get((di + dj, -dj) if x_type else (di, dj))
+                need_void |= u is None and not lat.outer
+                row.append(filler if u is None else names[u])
+            w(" ".join(row))
+        return need_void
 
     @staticmethod
     def _outside(model: Model, root_senses: dict[str, set[bool]], names: dict[str, str],
@@ -171,7 +197,7 @@ class SerpentExporter:
             for k, hs in enumerate(inner):
                 outside = Halfspace(hs.surface, not hs.positive)
                 region = Intersection((outside, *inner[:k])) if k else outside
-                lines.append(f"cell mcad_outside_{k + 1} 0 outside {_region(region, names)}")
+                lines.append(f"cell mcad_outside_{k + 1} 0 outside {csg_text(region, names)}")
             return lines
 
         # Repeated boundary conditions: the boundary planes must form an axis-aligned box.

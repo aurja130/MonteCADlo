@@ -6,7 +6,8 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QMenu, QMessageBox, QTreeWidget, QTreeWidgetItem
 
-from ..core.model import Cell, Entity, Group, Material, Model, RectLattice, Surface, Universe
+from ..core.model import (Cell, Entity, Group, HexLattice, Material, Model, RectLattice, Surface,
+                          Universe)
 from ..core.surfaces import KINDS
 from .document import ModelDocument
 
@@ -92,8 +93,11 @@ class ModelTree(QTreeWidget):
                 self._item(item, cell, f"cell: {self._fill_text(m, cell)}")
         lattices = self._folder("Lattices", "lattices")
         for lat in m.lattices.values():
-            nx, ny = lat.shape
-            self._item(lattices, lat, f"rect lattice {nx}x{ny}")
+            if isinstance(lat, HexLattice):
+                self._item(lattices, lat, f"hex lattice, {lat.num_rings} rings ({lat.orientation})")
+            else:
+                nx, ny = lat.shape
+                self._item(lattices, lat, f"rect lattice {nx}x{ny}")
         surfaces = self._folder("Surfaces", "surfaces")
         for s in m.surfaces.values():
             bc = "" if s.boundary == "transmission" else f" ({s.boundary})"
@@ -176,8 +180,10 @@ class ModelTree(QTreeWidget):
             Cell(name=self._fresh_name(m.cells.values(), "cell")), universe=target_universe))
         menu.addAction("Add universe", lambda: self._add(
             Universe(name=self._fresh_name(m.universes.values(), "universe"))))
-        menu.addAction("Add lattice", lambda: self._add(RectLattice(
+        menu.addAction("Add rectangular lattice", lambda: self._add(RectLattice(
             name=self._fresh_name(m.lattices.values(), "lattice"), universes=[[m.root]])))
+        menu.addAction("Add hexagonal lattice", lambda: self._add(HexLattice(
+            name=self._fresh_name(m.lattices.values(), "lattice"), rings=[[m.root]])))
         menu.addAction("Add group", lambda: self._add(
             Group(name=self._fresh_name(m.groups.values(), "group")),
             group=uid if uid in m.groups else None))

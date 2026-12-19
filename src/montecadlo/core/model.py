@@ -110,6 +110,62 @@ class RectLattice(Entity):
         """(nx, ny)"""
         return (len(self.universes[0]) if self.universes else 0), len(self.universes)
 
+    def all_universes(self) -> Iterator[str]:
+        for row in self.universes:
+            yield from row
+
+    def structure_errors(self) -> list[str]:
+        nx = self.shape[0]
+        if nx == 0 or any(len(row) != nx for row in self.universes):
+            return [f"lattice {self.name!r} is empty or ragged"]
+        return []
+
+
+HEX_ORIENTATIONS = ("y", "x")
+
+
+@dataclass(eq=False, kw_only=True)
+class HexLattice(Entity):
+    """2D hexagonal lattice, infinite in z, in OpenMC's ring layout (see ``core.hexgrid``).
+
+    ``rings[0]`` is the outermost ring; ring k (from the centre) holds 6k universes, the
+    centre ring one. ``outer`` fills everything beyond the rings (None: undefined there).
+    """
+
+    center: tuple[Expr, Expr] = (0.0, 0.0)
+    pitch: Expr = 1.0  # centre-to-centre (flat-to-flat) distance
+    orientation: str = "y"  # "y": two faces perpendicular to y; "x": perpendicular to x
+    rings: list[list[str]] = field(default_factory=list)
+    outer: str | None = None
+
+    @property
+    def num_rings(self) -> int:
+        return len(self.rings)
+
+    def all_universes(self) -> Iterator[str]:
+        for ring in self.rings:
+            yield from ring
+        if self.outer:
+            yield self.outer
+
+    def structure_errors(self) -> list[str]:
+        errors = []
+        if self.orientation not in HEX_ORIENTATIONS:
+            errors.append(f"lattice {self.name!r}: orientation must be 'x' or 'y'")
+        n = len(self.rings)
+        if n == 0:
+            errors.append(f"lattice {self.name!r} has no rings")
+        for i, ring in enumerate(self.rings):
+            k = n - 1 - i
+            want = 6 * k if k else 1
+            if len(ring) != want:
+                errors.append(f"lattice {self.name!r}: ring {i} (outermost = 0) needs {want} "
+                              f"universes, has {len(ring)}")
+        return errors
+
+
+Lattice = RectLattice | HexLattice
+
 
 @dataclass(eq=False, kw_only=True)
 class Group(Entity):
@@ -136,7 +192,7 @@ class Model:
     materials: dict[str, Material] = field(default_factory=dict)
     cells: dict[str, Cell] = field(default_factory=dict)
     universes: dict[str, Universe] = field(default_factory=dict)
-    lattices: dict[str, RectLattice] = field(default_factory=dict)
+    lattices: dict[str, Lattice] = field(default_factory=dict)
     groups: dict[str, Group] = field(default_factory=dict)
     root: str = ""
     settings: RunSettings = field(default_factory=RunSettings)
@@ -213,7 +269,7 @@ class Model:
             if uid in u.cells:
                 refs.append(u)
         for lat in self.lattices.values():
-            if any(uid in row for row in lat.universes):
+            if uid in set(lat.all_universes()):
                 refs.append(lat)
         return refs
 
@@ -276,17 +332,15 @@ class Model:
             if cell.fill_kind == "universe" and cell.fill:
                 hide_universe(cell.fill)
             elif cell.fill_kind == "lattice" and cell.fill:
-                for row in self.lattices[cell.fill].universes:
-                    for u in row:
-                        hide_universe(u)
+                for u in self.lattices[cell.fill].all_universes():
+                    hide_universe(u)
 
         for uid in hidden:
             if uid in self.universes:
                 hide_universe(uid)
             elif uid in self.lattices:
-                for row in self.lattices[uid].universes:
-                    for u in row:
-                        hide_universe(u)
+                for u in self.lattices[uid].all_universes():
+                    hide_universe(u)
             elif uid in self.cells:
                 hide_cell(uid)
         for c in self.cells.values():
@@ -301,8 +355,7 @@ class Model:
             if cell.fill_kind == "universe" and cell.fill:
                 yield cell.fill
             elif cell.fill_kind == "lattice" and cell.fill:
-                for row in self.lattices[cell.fill].universes:
-                    yield from row
+                yield from self.lattices[cell.fill].all_universes()
 
     def validate(self) -> list[str]:
         """Structural errors that make the model unusable (empty list if fine)."""
@@ -328,13 +381,10 @@ class Model:
             elif target is not None and c.fill not in target:
                 errors.append(f"cell {c.name!r}: fill {c.fill_kind} {c.fill} does not exist")
         for lat in self.lattices.values():
-            nx = lat.shape[0]
-            if nx == 0 or any(len(row) != nx for row in lat.universes):
-                errors.append(f"lattice {lat.name!r} is empty or ragged")
-            for row in lat.universes:
-                for u in row:
-                    if u not in self.universes:
-                        errors.append(f"lattice {lat.name!r} references missing universe {u}")
+            errors += lat.structure_errors()
+            for u in lat.all_universes():
+                if u not in self.universes:
+                    errors.append(f"lattice {lat.name!r} references missing universe {u}")
         if self.root not in self.universes:
             errors.append("root universe missing")
         if errors:
@@ -357,4 +407,4 @@ class Model:
 
 def _kind_name(entity: Entity) -> str:
     return {Surface: "surface", Material: "material", Cell: "cell", Universe: "universe",
-            RectLattice: "lattice", Group: "group"}[type(entity)]
+            RectLattice: "lattice", HexLattice: "lattice", Group: "group"}[type(entity)]
