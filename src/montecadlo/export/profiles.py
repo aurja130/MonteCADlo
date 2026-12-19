@@ -42,12 +42,15 @@ class DataProfile:
     serpent_isomers: str = "mod100"
     # natural isotopes the library lacks -> isotope that takes their fraction (e.g. O18 -> O16)
     serpent_merge: dict[str, str] = field(default_factory=dict)
+    # generic S(a,b) name -> {table: temperature [K]}; used for materials with a temperature
+    serpent_thermal_temperatures: dict[str, dict[str, float]] = field(default_factory=dict)
     serpent_acelib: str | None = None  # None: SERPENT_ACELIB from the environment
     mcnp_suffix: str = ".80c"
     mcnp_thermal: dict[str, str] = field(default_factory=dict)
     mcnp_natural: frozenset[str] = frozenset()
     mcnp_isomers: str = "mcnp6"
     mcnp_merge: dict[str, str] = field(default_factory=dict)
+    mcnp_thermal_temperatures: dict[str, dict[str, float]] = field(default_factory=dict)
     mcnp_xsdir: str | None = None  # None: $DATAPATH/xsdir
 
 
@@ -74,6 +77,21 @@ def expand(element: str, fraction: float, fraction_type: str,
     return list(out.items())
 
 
+def thermal_tables(tables: dict[str, float], temperature: float,
+                   tolerance: float = 1.0) -> tuple[list[str], bool]:
+    """Tables bracketing ``temperature``: one table when a table is within ``tolerance`` K
+    (or the temperature is outside the tabulated range: nearest table), else the two
+    neighbours for interpolation. The flag is False when the range had to be clamped."""
+    ordered = sorted(tables.items(), key=lambda kv: kv[1])
+    nearest = min(ordered, key=lambda kv: abs(kv[1] - temperature))
+    if abs(nearest[1] - temperature) <= tolerance:
+        return [nearest[0]], True
+    if temperature < ordered[0][1] or temperature > ordered[-1][1]:
+        return [nearest[0]], False
+    hi = next(i for i, (_, t) in enumerate(ordered) if t > temperature)
+    return [ordered[hi - 1][0], ordered[hi][0]], True
+
+
 def _profile(name: str, d: dict[str, Any]) -> DataProfile:
     omc, sss, mcnp = d.get("openmc", {}), d.get("serpent", {}), d.get("mcnp", {})
     for code, isomers in (("serpent", sss.get("isomers", "mod100")),
@@ -88,12 +106,16 @@ def _profile(name: str, d: dict[str, Any]) -> DataProfile:
         serpent_natural=frozenset(sss.get("natural", ())),
         serpent_isomers=sss.get("isomers", "mod100"),
         serpent_merge=dict(sss.get("merge", {})),
+        serpent_thermal_temperatures={k: dict(v) for k, v in
+                                      sss.get("thermal_temperatures", {}).items()},
         serpent_acelib=sss.get("acelib"),
         mcnp_suffix=mcnp.get("suffix", ".80c"),
         mcnp_thermal=dict(mcnp.get("thermal", {})),
         mcnp_natural=frozenset(mcnp.get("natural", ())),
         mcnp_isomers=mcnp.get("isomers", "mcnp6"),
         mcnp_merge=dict(mcnp.get("merge", {})),
+        mcnp_thermal_temperatures={k: dict(v) for k, v in
+                                   mcnp.get("thermal_temperatures", {}).items()},
         mcnp_xsdir=mcnp.get("xsdir"),
     )
 

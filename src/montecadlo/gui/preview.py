@@ -66,10 +66,16 @@ class PreviewPanel(QWidget):
     def refresh(self) -> None:
         if not self.isVisible() and self.text.toPlainText():
             return
+        if self.code.currentData() == "stl":
+            self.text.setPlainText("Binary STL meshes are generated when you export.")
+            self.issues.clear()
+            self.issues.addItem("Select File → Export → STL to generate meshes.")
+            return
         result = EXPORTERS[self.code.currentData()].export(self.doc.model, self.profile)
         bar = self.text.verticalScrollBar().value()
         self.text.setPlainText("\n\n".join(
-            (f"# ---- {name}\n" if len(result.files) > 1 else "") + text
+            (f"# ---- {name}\n" if len(result.files) > 1 else "")
+            + (text if isinstance(text, str) else f"Binary file ({len(text)} bytes)")
             for name, text in result.files.items()))
         self.text.verticalScrollBar().setValue(bar)
         self.issues.clear()

@@ -14,6 +14,7 @@ from montecadlo.export.profiles import (
     all_profiles,
     openmc_library,
     serpent_library,
+    thermal_tables,
 )
 from montecadlo.templates import TEMPLATES
 
@@ -67,6 +68,23 @@ def test_openmc_warns_about_nuclides_missing_from_cross_sections(tmp_path, monke
     assert missing == ["material 'Water': H is not in cross_sections.xml",
                        "material 'Water': c_H_in_H2O is not in cross_sections.xml",
                        "material 'Zircaloy': Zr is not in cross_sections.xml"]
+
+
+def test_thermal_tables_bracket_and_clamp():
+    tables = {"water.01t": 300.0, "water.02t": 500.0, "water.03t": 600.0}
+    assert thermal_tables(tables, 500.0) == (["water.02t"], True)
+    assert thermal_tables(tables, 566.0) == (["water.02t", "water.03t"], True)
+    assert thermal_tables(tables, 950.0) == (["water.03t"], False)
+
+
+def test_serpent_thermal_tables_follow_material_temperature():
+    model = TEMPLATES["pincell"][1]()
+    for mat in model.materials.values():
+        if mat.thermal:
+            mat.temperature = 566.0
+    result = EXPORTERS["serpent"].export(model)
+    assert result.ok, result.issues
+    assert "therm lwj3_566p0K 566.0 lwj3.09t lwj3.11t" in result.files["input"]
 
 
 @pytest.mark.integration

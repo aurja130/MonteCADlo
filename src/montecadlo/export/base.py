@@ -29,7 +29,7 @@ class Issue:
 
 @dataclass
 class ExportResult:
-    files: dict[str, str] = field(default_factory=dict)  # file name -> contents
+    files: dict[str, str | bytes] = field(default_factory=dict)  # filename -> text or binary
     issues: list[Issue] = field(default_factory=list)
     ids: dict[str, int] = field(default_factory=dict)  # uid -> exported numeric ID
     names: dict[str, str] = field(default_factory=dict)  # uid -> exported name

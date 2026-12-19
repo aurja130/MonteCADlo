@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
+    QTabWidget,
     QToolBar,
 )
 
@@ -23,15 +24,24 @@ from ..core import io
 from ..core.geometry import check_geometry, model_extent
 from ..core.model import Model
 from ..export import EXPORTERS
+from ..importers import IMPORTERS
 from ..templates import TEMPLATES
 from .document import ModelDocument
 from .model_tree import ModelTree
 from .preview import PreviewPanel
 from .properties import PropertiesPanel
 from .slice_view import SliceView
+from .view3d_panel import View3DPanel
 from .volumes_dialog import VolumesDialog
 
 FILE_FILTER = "MonteCADlo project (*.mcad.json *.json)"
+IMPORT_FILTERS = {
+    "openmc": ("OpenMC XML", "OpenMC model/geometry (model.xml geometry.xml);;XML (*.xml)"),
+    "serpent": ("Serpent 2", "Serpent input (*);;All files (*)"),
+    "mcnp": ("MCNP", "MCNP input (*.mcnp *.inp *.i);;All files (*)"),
+    "phits": ("PHITS", "PHITS input (*.phits *.inp);;All files (*)"),
+    "gdml": ("GEANT4 GDML", "GDML (*.gdml *.xml);;All files (*)"),
+}
 
 
 class MainWindow(QMainWindow):
@@ -39,7 +49,12 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.doc = ModelDocument()
         self.view = SliceView()
-        self.setCentralWidget(self.view)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.view, "2D slice")
+        self.tabs.addTab(QLabel("The 3D viewport loads when selected."), "3D")
+        self._view3d: View3DPanel | None = None
+        self.tabs.currentChanged.connect(self._activate_view)
+        self.setCentralWidget(self.tabs)
         self.tree = ModelTree(self.doc)
         self.props = PropertiesPanel(self.doc)
         self.preview = PreviewPanel(self.doc)
@@ -79,12 +94,19 @@ class MainWindow(QMainWindow):
         for title, factory in TEMPLATES.values():
             templates.addAction(title, lambda f=factory: self._replace(f(), None))
         file.addAction("&Open…", QKeySequence.StandardKey.Open, self.open)
+        imports = file.addMenu("&Import")
+        for key, (label, _) in IMPORT_FILTERS.items():
+            imports.addAction(label + "…", lambda k=key: self.import_model(k))
         file.addAction("&Save", QKeySequence.StandardKey.Save, self.save)
         file.addAction("Save &as…", QKeySequence.StandardKey.SaveAs, self.save_as)
         file.addSeparator()
         export = file.addMenu("&Export")
         for key, exp in EXPORTERS.items():
-            export.addAction(exp.label + "…", lambda k=key: self.export(k))
+            if key == "stl":
+                export.addAction("STL per material…", lambda: self.export("stl"))
+                export.addAction("STL per cell…", lambda: self.export("stl", stl_by="cell"))
+            else:
+                export.addAction(exp.label + "…", lambda k=key: self.export(k))
         file.addSeparator()
         file.addAction("&Quit", QKeySequence.StandardKey.Quit, self.close)
 
@@ -98,6 +120,7 @@ class MainWindow(QMainWindow):
 
         view = self.menuBar().addMenu("&View")
         view.addAction("&Fit", "F", self.fit)
+        view.addAction("3D viewport", lambda: self.tabs.setCurrentIndex(1))
         for dock in self.findChildren(QDockWidget):
             view.addAction(dock.toggleViewAction())
 
@@ -156,9 +179,24 @@ class MainWindow(QMainWindow):
         self.view.schedule()
 
     # -- document events ---------------------------------------------------------
+    def _activate_view(self, index: int) -> None:
+        if index != 1 or self._view3d is not None:
+            return
+
+        self._view3d = View3DPanel(self)
+        placeholder = self.tabs.widget(1)
+        assert placeholder is not None
+        self.tabs.removeTab(1)
+        self.tabs.insertTab(1, self._view3d, "3D")
+        self.tabs.setCurrentIndex(1)
+        placeholder.deleteLater()
+        self._view3d.set_model(self.doc.model)
+
 
     def _model_changed(self) -> None:
         self.view.set_model(self.doc.model)
+        if self._view3d is not None:
+            self._view3d.set_model(self.doc.model)
         self._update_title()
 
     def _selection_changed(self, uid: str) -> None:
@@ -207,6 +245,26 @@ class MainWindow(QMainWindow):
             return
         self._replace(model, path)
 
+    def import_model(self, key: str) -> None:
+        label, file_filter = IMPORT_FILTERS[key]
+        name, _ = QFileDialog.getOpenFileName(self, f"Import {label}", "", file_filter)
+        if name:
+            self.import_path(Path(name), key)
+
+    def import_path(self, path: Path, key: str) -> None:
+        if not self._confirm_discard():
+            return
+        label = IMPORT_FILTERS[key][0]
+        try:
+            model, warnings = IMPORTERS[key](path)
+        except (OSError, ValueError, KeyError) as exc:
+            QMessageBox.critical(self, f"Import {label}", f"Cannot import {path}:\n{exc}")
+            return
+        self.doc.load(model, None)  # imported models are new, unsaved projects
+        self.fit()
+        if warnings:
+            QMessageBox.warning(self, f"Import {label}", "\n".join(warnings))
+
     def save(self) -> bool:
         if self.doc.path is None:
             return self.save_as()
@@ -220,9 +278,15 @@ class MainWindow(QMainWindow):
         self.doc.save(Path(name))
         return True
 
-    def export(self, key: str) -> None:
+    def export(self, key: str, *, stl_by: str = "material") -> None:
         exporter = EXPORTERS[key]
-        result = exporter.export(self.doc.model, self.preview.profile)
+        if key == "stl":
+            from ..core.mesh import MeshOptions
+
+            result = exporter.export(self.doc.model, self.preview.profile,
+                                     options=MeshOptions(by=stl_by))
+        else:
+            result = exporter.export(self.doc.model, self.preview.profile)
         issues = "\n".join(str(i) for i in result.issues)
         if not result.ok:
             QMessageBox.critical(self, "Export failed", f"{exporter.label}:\n\n{issues}")
@@ -231,9 +295,12 @@ class MainWindow(QMainWindow):
         if not directory:
             return
         written = []
-        for name, text in result.files.items():
+        for name, contents in result.files.items():
             target = Path(directory) / name
-            target.write_text(text, encoding="utf-8")
+            if isinstance(contents, bytes):
+                target.write_bytes(contents)
+            else:
+                target.write_text(contents, encoding="utf-8")
             written.append(str(target))
         message = "Wrote:\n" + "\n".join(written) + (f"\n\nWarnings:\n{issues}" if issues else "")
         QMessageBox.information(self, "Export", message)

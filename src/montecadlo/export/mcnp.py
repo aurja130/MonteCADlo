@@ -26,7 +26,14 @@ from .base import (
     prepare,
     unreachable_issues,
 )
-from .profiles import DEFAULT_PROFILE, DataProfile, expand, mcnp_library, zaid
+from .profiles import (
+    DEFAULT_PROFILE,
+    DataProfile,
+    expand,
+    mcnp_library,
+    thermal_tables,
+    zaid,
+)
 
 BOLTZMANN_MEV_PER_K = 8.617333262e-11
 LINE = 80
@@ -346,5 +353,13 @@ class MCNPExporter:
                 result.issues.append(Issue("error", f"material {m.name!r}: no MCNP S(a,b) table "
                                            f"for {t!r} in profile {profile.name!r}", m.uid))
             else:
+                temps = profile.mcnp_thermal_temperatures.get(t)
+                if m.temperature is not None and temps:
+                    temperature = r(m.temperature)
+                    choices, in_range = thermal_tables(temps, temperature)
+                    table = min(choices, key=lambda name: abs(temps[name] - temperature))
+                    if not in_range:
+                        result.issues.append(Issue("warning", f"material {m.name!r}: {temperature:g} K "
+                                                   f"is outside the {t} tables; using {table}", m.uid))
                 tables.append(table)
         return pairs, tables

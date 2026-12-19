@@ -6,17 +6,26 @@
   },
   "serpent": {
    "suffix": ".03c",
-   "thermal": {"H_in_H2O": ["lwj3.00t", "1001"], "D_in_D2O": ["hwj3.00t", "1002"],
-               "C_in_graphite": ["grj3.00t", "6000"]},
+   "thermal": {"H_in_H2O": ["lwj3.00t", "1001"], "D_in_D2O": ["hwj3.00t", "1002"], "C_in_graphite": ["grj3.00t", "6000"]},
    "natural": ["C"],
-   "isomers": "mod100"
+   "isomers": "mod100",
+   "thermal_temperatures": {
+    "H_in_H2O": {"lwj3.00t": 294.0, "lwj3.01t": 324.0, "lwj3.03t": 374.0, "lwj3.05t": 424.0, "lwj3.07t": 474.0, "lwj3.09t": 524.0, "lwj3.11t": 574.0, "lwj3.13t": 624.0, "lwj3.14t": 647.0, "lwj3.18t": 800.0, "lwj3.20t": 1000.0},
+    "D_in_D2O": {"hwj3.00t": 294.0, "hwj3.01t": 324.0, "hwj3.03t": 374.0, "hwj3.05t": 424.0, "hwj3.07t": 474.0, "hwj3.09t": 524.0, "hwj3.11t": 574.0, "hwj3.14t": 644.0},
+    "C_in_graphite": {"grj3.00t": 294.0, "grj3.04t": 400.0, "grj3.08t": 500.0, "grj3.12t": 600.0, "grj3.16t": 700.0, "grj3.18t": 800.0, "grj3.20t": 1000.0, "grj3.22t": 1200.0, "grj3.24t": 1600.0, "grj3.26t": 1999.0}
+   }
   },
   "mcnp": {
    "suffix": ".80c",
    "thermal": {"H_in_H2O": "lwtr.20t", "D_in_D2O": "hwtr.20t", "C_in_graphite": "grph.20t"},
    "natural": ["C"],
    "isomers": "mcnp6",
-   "merge": {"O18": "O16"}
+   "merge": {"O18": "O16"},
+   "thermal_temperatures": {
+    "H_in_H2O": {"lwtr.20t": 294.0, "lwtr.21t": 350.0, "lwtr.22t": 400.0, "lwtr.23t": 450.0, "lwtr.24t": 500.0, "lwtr.25t": 550.0, "lwtr.26t": 600.0, "lwtr.27t": 650.0, "lwtr.28t": 800.0},
+    "D_in_D2O": {"hwtr.20t": 294.0, "hwtr.21t": 350.0, "hwtr.22t": 400.0, "hwtr.23t": 450.0, "hwtr.24t": 500.0, "hwtr.25t": 550.0, "hwtr.26t": 600.0, "hwtr.27t": 650.0},
+    "C_in_graphite": {"grph.20t": 294.0, "grph.21t": 400.0, "grph.22t": 500.0, "grph.23t": 600.0, "grph.24t": 700.0, "grph.25t": 800.0, "grph.26t": 1000.0, "grph.27t": 1200.0, "grph.28t": 1600.0, "grph.29t": 1999.0}
+   }
   }
  },
  "endfb71x": {
@@ -26,18 +35,27 @@
   },
   "serpent": {
    "suffix": ".80c",
-   "thermal": {"H_in_H2O": ["lwtr.20t", "1001"], "D_in_D2O": ["hwtr.20t", "1002"],
-               "C_in_graphite": ["grph.20t", "6000"]},
+   "thermal": {"H_in_H2O": ["lwtr.20t", "1001"], "D_in_D2O": ["hwtr.20t", "1002"], "C_in_graphite": ["grph.20t", "6000"]},
    "natural": ["C"],
    "isomers": "mcnp6",
-   "merge": {"O18": "O16"}
+   "merge": {"O18": "O16"},
+   "thermal_temperatures": {
+    "H_in_H2O": {"lwtr.20t": 294.0, "lwtr.21t": 350.0, "lwtr.22t": 400.0, "lwtr.23t": 450.0, "lwtr.24t": 500.0, "lwtr.25t": 550.0, "lwtr.26t": 600.0, "lwtr.27t": 650.0, "lwtr.28t": 800.0},
+    "D_in_D2O": {"hwtr.20t": 294.0, "hwtr.21t": 350.0, "hwtr.22t": 400.0, "hwtr.23t": 450.0, "hwtr.24t": 500.0, "hwtr.25t": 550.0, "hwtr.26t": 600.0, "hwtr.27t": 650.0},
+    "C_in_graphite": {"grph.20t": 294.0, "grph.21t": 400.0, "grph.22t": 500.0, "grph.23t": 600.0, "grph.24t": 700.0, "grph.25t": 800.0, "grph.26t": 1000.0, "grph.27t": 1200.0, "grph.28t": 1600.0, "grph.29t": 1999.0}
+   }
   },
   "mcnp": {
    "suffix": ".80c",
    "thermal": {"H_in_H2O": "lwtr.20t", "D_in_D2O": "hwtr.20t", "C_in_graphite": "grph.20t"},
    "natural": ["C"],
    "isomers": "mcnp6",
-   "merge": {"O18": "O16"}
+   "merge": {"O18": "O16"},
+   "thermal_temperatures": {
+    "H_in_H2O": {"lwtr.20t": 294.0, "lwtr.21t": 350.0, "lwtr.22t": 400.0, "lwtr.23t": 450.0, "lwtr.24t": 500.0, "lwtr.25t": 550.0, "lwtr.26t": 600.0, "lwtr.27t": 650.0, "lwtr.28t": 800.0},
+    "D_in_D2O": {"hwtr.20t": 294.0, "hwtr.21t": 350.0, "hwtr.22t": 400.0, "hwtr.23t": 450.0, "hwtr.24t": 500.0, "hwtr.25t": 550.0, "hwtr.26t": 600.0, "hwtr.27t": 650.0},
+    "C_in_graphite": {"grph.20t": 294.0, "grph.21t": 400.0, "grph.22t": 500.0, "grph.23t": 600.0, "grph.24t": 700.0, "grph.25t": 800.0, "grph.26t": 1000.0, "grph.27t": 1200.0, "grph.28t": 1600.0, "grph.29t": 1999.0}
+   }
   }
  },
  "endfb81": {
@@ -47,14 +65,23 @@
   },
   "serpent": {
    "suffix": ".10c",
-   "thermal": {"H_in_H2O": ["h-h2o.70t", "1001"], "D_in_D2O": ["d-d2o.70t", "1002"],
-               "C_in_graphite": ["grph.70t", "6012"]},
-   "isomers": "mcnp6"
+   "thermal": {"H_in_H2O": ["h-h2o.70t", "1001"], "D_in_D2O": ["d-d2o.70t", "1002"], "C_in_graphite": ["grph.70t", "6012"]},
+   "isomers": "mcnp6",
+   "thermal_temperatures": {
+    "H_in_H2O": {"h-h2o.71t": 273.0, "h-h2o.72t": 284.0, "h-h2o.70t": 294.0, "h-h2o.73t": 300.0, "h-h2o.74t": 324.0, "h-h2o.75t": 350.0, "h-h2o.76t": 374.0, "h-h2o.77t": 400.0, "h-h2o.78t": 424.0, "h-h2o.79t": 450.0, "h-h2o.80t": 474.0, "h-h2o.81t": 500.0, "h-h2o.82t": 524.0, "h-h2o.83t": 550.0, "h-h2o.84t": 574.0, "h-h2o.85t": 600.0, "h-h2o.86t": 624.0, "h-h2o.87t": 650.0, "h-h2o.88t": 800.0},
+    "D_in_D2O": {"d-d2o.71t": 284.0, "d-d2o.70t": 294.0, "d-d2o.72t": 300.0, "d-d2o.73t": 324.0, "d-d2o.74t": 350.0, "d-d2o.75t": 374.0, "d-d2o.76t": 400.0, "d-d2o.77t": 424.0, "d-d2o.78t": 450.0, "d-d2o.79t": 474.0, "d-d2o.80t": 500.0, "d-d2o.81t": 524.0, "d-d2o.82t": 550.0, "d-d2o.83t": 574.0, "d-d2o.84t": 600.0, "d-d2o.85t": 624.0, "d-d2o.86t": 650.0},
+    "C_in_graphite": {"grph.70t": 296.0, "grph.71t": 400.0, "grph.72t": 500.0, "grph.73t": 600.0, "grph.74t": 700.0, "grph.75t": 800.0, "grph.76t": 1000.0, "grph.77t": 1200.0}
+   }
   },
   "mcnp": {
    "suffix": ".10c",
    "thermal": {"H_in_H2O": "h-h2o.70t", "D_in_D2O": "d-d2o.70t", "C_in_graphite": "grph.70t"},
-   "isomers": "mcnp6"
+   "isomers": "mcnp6",
+   "thermal_temperatures": {
+    "H_in_H2O": {"h-h2o.71t": 273.0, "h-h2o.72t": 284.0, "h-h2o.70t": 294.0, "h-h2o.73t": 300.0, "h-h2o.74t": 324.0, "h-h2o.75t": 350.0, "h-h2o.76t": 374.0, "h-h2o.77t": 400.0, "h-h2o.78t": 424.0, "h-h2o.79t": 450.0, "h-h2o.80t": 474.0, "h-h2o.81t": 500.0, "h-h2o.82t": 524.0, "h-h2o.83t": 550.0, "h-h2o.84t": 574.0, "h-h2o.85t": 600.0, "h-h2o.86t": 624.0, "h-h2o.87t": 650.0, "h-h2o.88t": 800.0},
+    "D_in_D2O": {"d-d2o.71t": 284.0, "d-d2o.70t": 294.0, "d-d2o.72t": 300.0, "d-d2o.73t": 324.0, "d-d2o.74t": 350.0, "d-d2o.75t": 374.0, "d-d2o.76t": 400.0, "d-d2o.77t": 424.0, "d-d2o.78t": 450.0, "d-d2o.79t": 474.0, "d-d2o.80t": 500.0, "d-d2o.81t": 524.0, "d-d2o.82t": 550.0, "d-d2o.83t": 574.0, "d-d2o.84t": 600.0, "d-d2o.85t": 624.0, "d-d2o.86t": 650.0},
+    "C_in_graphite": {"grph.70t": 296.0, "grph.71t": 400.0, "grph.72t": 500.0, "grph.73t": 600.0, "grph.74t": 700.0, "grph.75t": 800.0, "grph.76t": 1000.0, "grph.77t": 1200.0}
+   }
   }
  },
  "jeff40": {

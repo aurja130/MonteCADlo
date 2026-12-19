@@ -119,8 +119,14 @@ Data model:
 - [x] Render slices off the GUI thread (half resolution while panning/zooming)
 
 ### M3 — 3D and more formats
-- [ ] 3D viewport (manifold3d + pyvistaqt), clipping planes, transparency
-- [ ] STL export (per cell / per material)
-- [ ] GEANT4 GDML exporter (bounded solids, mother/daughter hierarchy)
-- [ ] OpenMC XML importer; MCNP importer
-- [ ] Packaging: PyInstaller/Briefcase binaries for 3 OSes
+- [x] 3D viewport with background sampled CSG meshing, opacity, clipping planes and per-entity visibility (manifold3d level-set callback crashed on this environment; scikit-image marching cubes is used, bounded by sample/work budgets)
+- [x] Binary STL export (per cell / per material, configurable voxel spacing and bounds)
+- [x] GEANT4 GDML exporter (bounded solids, mother/daughter hierarchy; schema + point-classification checks; GEANT4 not installed)
+- [x] OpenMC XML importer (`model.xml` or split files) and BEAVRS geometry point checks
+- [x] MCNP input importer (CSG, materials, rectangular/hex lattices, fill transforms)
+- [x] Serpent 2 input importer (surfaces, CSG, pin/nest, lattices, materials, transforms, includes)
+- [x] PHITS input importer (sectioned MCNP-compatible geometry/materials; fixed-source settings warn)
+- [x] GEANT4 GDML importer (supported analytic solids and placement hierarchy)
+- [x] Document STL as triangle-only: cannot reconstruct a transport model's CSG/materials
+- [x] Packaging: PyInstaller binary builds configured in CI for Linux/macOS/Windows; local Linux binary built and launched
+- [ ] Run and inspect macOS/Windows release artifacts on those operating systems

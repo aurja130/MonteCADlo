@@ -6,8 +6,9 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtWidgets import QLabel, QLineEdit
+from PySide6.QtWidgets import QFileDialog, QLabel, QLineEdit, QMessageBox
 
+from montecadlo.export import EXPORTERS
 from montecadlo.gui.main_window import MainWindow
 from montecadlo.gui.slice_view import BACKGROUND, render_slice
 from montecadlo.templates import TEMPLATES
@@ -131,3 +132,54 @@ def test_surface_traces_inside_nested_universes():
     ys, xs = np.nonzero(traced)
     radius = np.hypot((xs - 50) * 0.05 - 1.5, (50 - ys) * 0.05)
     assert len(xs) > 50 and np.all(np.abs(radius - 1.0) < 0.1)
+
+
+def test_gui_import_openmc_xml_creates_unsaved_project(window, tmp_path, qtbot):
+    (tmp_path / "materials.xml").write_text(
+        '<materials><material id="1" name="steel"><density value="7" units="g/cm3"/>'
+        '<nuclide name="Fe56" ao="1"/></material></materials>')
+    (tmp_path / "geometry.xml").write_text(
+        '<geometry><surface id="1" type="sphere" coeffs="0 0 0 4" boundary="vacuum"/>'
+        '<cell id="1" universe="0" region="-1" material="1"/></geometry>')
+    window.import_path(tmp_path / "geometry.xml", "openmc")
+    assert window.doc.path is None
+    assert window.doc.model.find("material", "steel")
+    qtbot.waitUntil(lambda: window.view._image is not None and not window.view._busy)
+
+
+def test_gui_serpent_import_menu_opens_unsaved_model(window, tmp_path, qtbot, monkeypatch):
+    source = TEMPLATES["godiva"][1]()
+    result = EXPORTERS["serpent"].export(source)
+    assert result.ok, result.issues
+    data = result.files["input"]
+    assert isinstance(data, str)
+    deck = tmp_path / "input"
+    deck.write_text(data, encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(deck), ""))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
+    file_menu = window.menuBar().actions()[0].menu()
+    assert file_menu is not None
+    import_menu = next(action.menu() for action in file_menu.actions()
+                       if action.text().replace("&", "") == "Import")
+    assert import_menu is not None
+    action = next(action for action in import_menu.actions() if "Serpent" in action.text())
+    action.trigger()
+    assert window.doc.path is None
+    assert len(window.doc.model.materials) == len(source.materials)
+    qtbot.waitUntil(lambda: window.view._image is not None and not window.view._busy)
+
+
+def test_3d_tab_controls_opacity_and_clipping(window, qtbot):
+    window.tabs.setCurrentIndex(1)
+    panel = window._view3d
+    assert panel is not None
+    if panel.viewport is None:
+        pytest.skip(panel.error.text())
+    qtbot.waitUntil(lambda: bool(panel.viewport._actors), timeout=30_000)
+    panel.opacity.setValue(40)
+    assert all(actor.GetProperty().GetOpacity() == pytest.approx(0.4)
+               for actor in panel.viewport._actors.values())
+    panel.axis.setCurrentText("+X")
+    panel.position.setValue(0.2)
+    assert all(actor.GetMapper().GetNumberOfClippingPlanes() == 1
+               for actor in panel.viewport._actors.values())

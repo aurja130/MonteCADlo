@@ -9,21 +9,44 @@ from pathlib import Path
 from .core import io
 from .core.geometry import check_geometry, model_extent
 from .export import EXPORTERS, all_profiles
+from .importers import IMPORTERS
 from .templates import TEMPLATES
 
 
 def _export(args: argparse.Namespace) -> int:
     model = io.load(args.file)
-    result = EXPORTERS[args.to].export(model, all_profiles()[args.profile])
+    if args.to == "stl":
+        from .core.mesh import MeshOptions
+
+        box = args.mesh_box
+        bounds = ((box[0], box[1], box[2]), (box[3], box[4], box[5])) if box else None
+        result = EXPORTERS["stl"].export(
+            model, all_profiles()[args.profile],
+            options=MeshOptions(by=args.stl_by, bounds=bounds, resolution=args.mesh_resolution))
+    else:
+        result = EXPORTERS[args.to].export(model, all_profiles()[args.profile])
     for issue in result.issues:
         print(issue, file=sys.stderr)
     if not result.ok:
         return 1
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
-    for name, text in result.files.items():
-        (out / name).write_text(text, encoding="utf-8")
-        print(out / name)
+    for name, contents in result.files.items():
+        target = out / name
+        if isinstance(contents, bytes):
+            target.write_bytes(contents)
+        else:
+            target.write_text(contents, encoding="utf-8")
+        print(target)
+    return 0
+
+
+def _import(args: argparse.Namespace) -> int:
+    model, warnings = IMPORTERS[args.from_format](args.input)
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    io.save(model, args.output)
+    print(args.output)
     return 0
 
 
@@ -90,7 +113,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--profile", choices=sorted(all_profiles()), default="endfb71",
                    help="nuclear data profile (add your own in profiles.json, see README)")
     p.add_argument("-o", "--output", default=".", help="output directory")
+    p.add_argument("--stl-by", choices=("material", "cell"), default="material",
+                   help="STL mesh grouping (only for --to stl)")
+    p.add_argument("--mesh-resolution", type=float, help="STL voxel spacing in cm")
+    p.add_argument("--mesh-box", type=float, nargs=6, metavar=("X0", "Y0", "Z0", "X1", "Y1", "Z1"),
+                   help="STL bounds in cm (default: model extent)")
     p.set_defaults(func=_export)
+
+    p = sub.add_parser("import", help="convert a transport input to a MonteCADlo project")
+    p.add_argument("input", help="input deck, GDML/XML file, or OpenMC XML directory")
+    p.add_argument("--from", dest="from_format", choices=sorted(IMPORTERS), required=True)
+    p.add_argument("-o", "--output", required=True, help="output .mcad.json path")
+    p.set_defaults(func=_import)
 
     p = sub.add_parser("check", help="sample points for overlaps / undefined regions")
     p.add_argument("file")

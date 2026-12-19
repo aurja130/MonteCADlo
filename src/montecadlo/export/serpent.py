@@ -20,7 +20,14 @@ from .base import (
     prepare,
     unreachable_issues,
 )
-from .profiles import DEFAULT_PROFILE, DataProfile, expand, serpent_library, zaid
+from .profiles import (
+    DEFAULT_PROFILE,
+    DataProfile,
+    expand,
+    serpent_library,
+    thermal_tables,
+    zaid,
+)
 
 _SURF = {"x-plane": "px", "y-plane": "py", "z-plane": "pz", "plane": "plane",
          "x-cylinder": "cylx", "y-cylinder": "cyly", "z-cylinder": "cylz", "sphere": "sph",
@@ -287,9 +294,23 @@ class SerpentExporter:
                                            f"library for {t!r} in profile {profile.name!r}", m.uid))
                 continue
             lib, za = entry
+            libs = [lib]
             alias = lib.split(".")[0].replace("-", "_")
-            thermal_used[alias] = lib
-            used.append(lib)
+            temps = profile.serpent_thermal_temperatures.get(t)
+            if m.temperature is not None and temps:
+                temperature = r(m.temperature)
+                libs, in_range = thermal_tables(temps, temperature)
+                if not in_range:
+                    result.issues.append(Issue("warning", f"material {m.name!r}: {temperature:g} K "
+                                               f"is outside the {t} tables; using {libs[0]}",
+                                               m.uid))
+                if len(libs) == 1:
+                    alias = libs[0].replace(".", "_").replace("-", "_")
+                else:  # Serpent interpolates between the two tables at the given temperature
+                    alias = f"{alias}_{num(temperature).replace('.', 'p')}K"
+            therm_args = libs if len(libs) == 1 else [num(temperature), *libs]
+            thermal_used[alias] = " ".join(therm_args)
+            used += libs
             head.append(f"moder {alias} {za}")
         if m.temperature is not None:
             head.append(f"tmp {num(r(m.temperature))}")

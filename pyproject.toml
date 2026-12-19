@@ -21,6 +21,7 @@ dependencies = ["numpy>=1.24", "PySide6>=6.6"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-qt>=4"]
+3d = ["scikit-image>=0.26", "pyvista>=0.49", "pyvistaqt>=0.14"]
 
 [project.scripts]
 montecadlo = "montecadlo.cli:main"
